@@ -70,6 +70,21 @@ def get_current_week(cursor):
     return row["current_week"] if row else None
 
 
+def get_current_season(cursor):
+    """Return the season the dashboard is showing (e.g. 2026), or None
+    before the first refresh.
+
+    Every query on a season-keyed table filters on this. Without it,
+    once a second season is stored, MAX(week) or a plain JOIN would
+    mix 2026 and 2027 rows together. Like a @Season parameter passed
+    into every stored proc. With None, `season = NULL` matches no rows,
+    so a brand-new database shows empty pages instead of erroring.
+    """
+    cursor.execute("SELECT current_season FROM league_status WHERE id = 1")
+    row = cursor.fetchone()
+    return row["current_season"] if row else None
+
+
 def get_team_colors(cursor):
     """Return a dict mapping team_name -> a hex color, one per team.
 
@@ -206,12 +221,16 @@ def home():
 
     team_colors = get_team_colors(cursor)
     current_week = get_current_week(cursor)
+    season = get_current_season(cursor)
 
-    cursor.execute("SELECT rank, team_name, wins, losses, pf, max_pf FROM standings s JOIN teams t on t.roster_id = s.roster_id ORDER BY rank")
+    cursor.execute(
+        "SELECT rank, team_name, wins, losses, pf, max_pf FROM standings s JOIN teams t on t.roster_id = s.roster_id WHERE s.season = ? ORDER BY rank",
+        (season,),
+    )
     standings_rows = cursor.fetchall()
 
     # ---- Scoreboard: latest week, same query as /scoreboard ----
-    cursor.execute("SELECT MAX(week) AS latest_week FROM weekly_scores")
+    cursor.execute("SELECT MAX(week) AS latest_week FROM weekly_scores WHERE season = ?", (season,))
     latest_week = cursor.fetchone()["latest_week"]
 
     cursor.execute(
@@ -219,10 +238,10 @@ def home():
         SELECT teams.team_name, weekly_scores.points
         FROM weekly_scores
         JOIN teams ON teams.roster_id = weekly_scores.roster_id
-        WHERE weekly_scores.week = ?
+        WHERE weekly_scores.season = ? AND weekly_scores.week = ?
         ORDER BY weekly_scores.points DESC
         """,
-        (latest_week,),
+        (season, latest_week),
     )
     scoreboard_rows = cursor.fetchall()
     # `or 1`, not just `default=1` -- default only covers an EMPTY
@@ -244,15 +263,22 @@ def home():
     # ---- Survivor: same as /survivor, plus each elimination's points via
     # a join to weekly_scores -- survivor_status only stores WHICH week a
     # team was eliminated, not how many points they scored that week.
-    cursor.execute("""
+    # The LEFT JOIN matches on season too (composite key join): week 5 of
+    # 2026 and week 5 of 2027 are different rows.
+    cursor.execute(
+        """
         SELECT teams.team_name, survivor_status.week_eliminated, weekly_scores.points
         FROM survivor_status
         JOIN teams ON teams.roster_id = survivor_status.roster_id
         LEFT JOIN weekly_scores
-            ON weekly_scores.roster_id = survivor_status.roster_id
+            ON weekly_scores.season = survivor_status.season
+            AND weekly_scores.roster_id = survivor_status.roster_id
             AND weekly_scores.week = survivor_status.week_eliminated
+        WHERE survivor_status.season = ?
         ORDER BY survivor_status.week_eliminated IS NULL, survivor_status.week_eliminated
-    """)
+        """,
+        (season,),
+    )
     survivor_rows = cursor.fetchall()
 
     # A "leader" only exists once exactly one team is left standing -- with
@@ -274,18 +300,24 @@ def home():
     # None (no refresh has run yet) -- SQLite treats week < NULL as
     # unknown for every row, so this naturally returns nothing rather
     # than erroring.
+    #
+    # The subquery's w2.season = weekly_scores.season ties it to the same
+    # season as the outer row, so "the max for week 5" means week 5 of
+    # THIS season, not the max across every season's week 5.
     cursor.execute(
         """
         SELECT weekly_scores.week, teams.team_name, weekly_scores.points
         FROM weekly_scores
         JOIN teams ON teams.roster_id = weekly_scores.roster_id
-        WHERE weekly_scores.week < ?
+        WHERE weekly_scores.season = ?
+          AND weekly_scores.week < ?
           AND weekly_scores.points = (
-            SELECT MAX(w2.points) FROM weekly_scores AS w2 WHERE w2.week = weekly_scores.week
+            SELECT MAX(w2.points) FROM weekly_scores AS w2
+            WHERE w2.season = weekly_scores.season AND w2.week = weekly_scores.week
         )
         ORDER BY weekly_scores.points DESC
         """,
-        (current_week,),
+        (season, current_week),
     )
     season_high_rows = cursor.fetchall()
     # Same 0-vs-empty distinction as max_score above -- see that comment.
@@ -316,28 +348,41 @@ def home():
         SELECT teams.team_name, COUNT(*) AS wins
         FROM weekly_scores
         JOIN teams ON teams.roster_id = weekly_scores.roster_id
-        WHERE weekly_scores.week < ?
+        WHERE weekly_scores.season = ?
+          AND weekly_scores.week < ?
           AND weekly_scores.points = (
-            SELECT MAX(w2.points) FROM weekly_scores AS w2 WHERE w2.week = weekly_scores.week
+            SELECT MAX(w2.points) FROM weekly_scores AS w2
+            WHERE w2.season = weekly_scores.season AND w2.week = weekly_scores.week
         )
         GROUP BY teams.roster_id
-        ORDER BY wins DESC
+        ORDER BY wins DESC, teams.team_name COLLATE NOCASE
         """,
-        (current_week,),
+        (season, current_week),
     )
+    # The team_name tiebreak matters: with ORDER BY wins DESC alone, teams
+    # tied on wins came back in whatever order SQLite's query plan walked
+    # the table, which changed when the primary key gained `season`.
+    # No tiebreak = no guaranteed order, same as SQL Server.
+    # COLLATE NOCASE sorts "camwether" next to "Camwether" instead of
+    # after every capitalized name.
     weekly_high_tally = cursor.fetchall()
 
     # ---- Start/Sit %: same query as /start-sit ----
-    cursor.execute("""
+    cursor.execute(
+        """
         SELECT teams.team_name, start_sit.percentage
         FROM start_sit
         JOIN teams ON teams.roster_id = start_sit.roster_id
-        WHERE start_sit.week = (
+        WHERE start_sit.season = ?
+          AND start_sit.week = (
             SELECT MAX(week) FROM start_sit AS latest
-            WHERE latest.roster_id = start_sit.roster_id
+            WHERE latest.season = start_sit.season
+              AND latest.roster_id = start_sit.roster_id
         )
         ORDER BY start_sit.percentage DESC
-    """)
+        """,
+        (season,),
+    )
     start_sit_bars = [
         {
             "team_name": row["team_name"],
@@ -352,13 +397,22 @@ def home():
     # disappearing from the list entirely.
     # Sorted by spent ASC (== remaining DESC) so rank 1 has the longest bar
     # here too -- same "rank 1 = fullest bar" convention as every other card.
-    cursor.execute("""
+    #
+    # The season filter goes in the ON clause, NOT a WHERE. In WHERE it
+    # would throw out the NULL rows a $0 team gets from the LEFT JOIN,
+    # silently turning it back into an inner join (same gotcha in SQL Server).
+    cursor.execute(
+        """
         SELECT teams.team_name, COALESCE(SUM(faab_transactions.amount_spent), 0) AS spent
         FROM teams
-        LEFT JOIN faab_transactions ON faab_transactions.roster_id = teams.roster_id
+        LEFT JOIN faab_transactions
+            ON faab_transactions.roster_id = teams.roster_id
+            AND faab_transactions.season = ?
         GROUP BY teams.roster_id
         ORDER BY spent ASC
-    """)
+        """,
+        (season,),
+    )
     # remaining is clamped at 0: a team that received FAAB via a trade can
     # genuinely spend past the flat $200 base budget (trades that move FAAB
     # aren't tracked in faab_transactions -- see insert_faab_transactions()'s
@@ -405,8 +459,9 @@ def scoreboard():
     cursor = connection.cursor()
 
     # No week was requested, so default to whichever week was most
-    # recently written into weekly_scores.
-    cursor.execute("SELECT MAX(week) AS latest_week FROM weekly_scores")
+    # recently written into weekly_scores (this season's).
+    season = get_current_season(cursor)
+    cursor.execute("SELECT MAX(week) AS latest_week FROM weekly_scores WHERE season = ?", (season,))
     latest_week = cursor.fetchone()["latest_week"]
 
     cursor.execute(
@@ -414,10 +469,10 @@ def scoreboard():
         SELECT teams.team_name, weekly_scores.points
         FROM weekly_scores
         JOIN teams ON teams.roster_id = weekly_scores.roster_id
-        WHERE weekly_scores.week = ?
+        WHERE weekly_scores.season = ? AND weekly_scores.week = ?
         ORDER BY weekly_scores.points DESC
         """,
-        (latest_week,),
+        (season, latest_week),
     )
     scores = cursor.fetchall()
     connection.close()
@@ -429,12 +484,16 @@ def scoreboard():
 def survivor():
     connection = get_db_connection()
     cursor = connection.cursor()
-    cursor.execute("""
+    cursor.execute(
+        """
         SELECT teams.team_name, survivor_status.week_eliminated
         FROM survivor_status
         JOIN teams ON teams.roster_id = survivor_status.roster_id
+        WHERE survivor_status.season = ?
         ORDER BY survivor_status.week_eliminated IS NULL, survivor_status.week_eliminated
-    """)
+        """,
+        (get_current_season(cursor),),
+    )
     standings = cursor.fetchall()
     connection.close()
 
@@ -446,20 +505,25 @@ def start_sit():
     connection = get_db_connection()
     cursor = connection.cursor()
 
-    # start_sit's primary key is (roster_id, week), so re-running
+    # start_sit's primary key is (season, roster_id, week), so re-running
     # insert_start_sit() every week builds up real history per team --
     # this "greatest-n-per-group" subquery pulls just each team's most
-    # recent row instead of every week they've ever had.
-    cursor.execute("""
+    # recent row (this season) instead of every week they've ever had.
+    cursor.execute(
+        """
         SELECT teams.team_name, start_sit.pf, start_sit.max_pf, start_sit.percentage
         FROM start_sit
         JOIN teams ON teams.roster_id = start_sit.roster_id
-        WHERE start_sit.week = (
+        WHERE start_sit.season = ?
+          AND start_sit.week = (
             SELECT MAX(week) FROM start_sit AS latest
-            WHERE latest.roster_id = start_sit.roster_id
+            WHERE latest.season = start_sit.season
+              AND latest.roster_id = start_sit.roster_id
         )
         ORDER BY start_sit.percentage DESC
-    """)
+        """,
+        (get_current_season(cursor),),
+    )
     leaderboard = cursor.fetchall()
     connection.close()
 
@@ -520,6 +584,17 @@ def draft_picks():
     # 3. fetchall() into a variable (catch the return value!), close the connection
     picks = cursor.fetchall()
 
+    # Every row has the same season (the WHERE above), so read it off the
+    # first one. An empty list is falsy, so an empty table gives None
+    # instead of crashing on picks[0] (IndexError).
+    season = picks[0]["season"] if picks else None
+
+    # The comp pick in the 2027 draft is earned in the 2026 season, so
+    # start_sit is filtered on the draft season minus one, NOT the current
+    # season. (Next summer, after the league renews, the current season is
+    # 2027 while the upcoming draft is still 2027.)
+    comp_season = season - 1 if season else None
+
     # ---- Compensatory pick: the regular-season start/sit % leader.
     # start_sit holds one snapshot row per team per refreshed week, so
     # first find the latest snapshot week that's still inside the regular
@@ -530,13 +605,14 @@ def draft_picks():
         SELECT teams.team_name, start_sit.percentage
         FROM start_sit
         JOIN teams ON teams.roster_id = start_sit.roster_id
-        WHERE start_sit.week = (
-            SELECT MAX(week) FROM start_sit WHERE week <= ?
+        WHERE start_sit.season = ?
+          AND start_sit.week = (
+            SELECT MAX(week) FROM start_sit WHERE season = ? AND week <= ?
         )
         ORDER BY start_sit.percentage DESC
         LIMIT 1
         """,
-        (REGULAR_SEASON_END_WEEK,),
+        (comp_season, comp_season, REGULAR_SEASON_END_WEEK),
     )
     comp_row = cursor.fetchone()
 
@@ -548,8 +624,8 @@ def draft_picks():
     # out, so until then the comp pick is shown as projected.
     # EXISTS returns 1/0, same as traded_pick above.
     cursor.execute(
-        "SELECT EXISTS (SELECT 1 FROM start_sit WHERE week > ?)",
-        (REGULAR_SEASON_END_WEEK,),
+        "SELECT EXISTS (SELECT 1 FROM start_sit WHERE season = ? AND week > ?)",
+        (comp_season, REGULAR_SEASON_END_WEEK),
     )
     regular_season_recorded = cursor.fetchone()[0]
     connection.close()
@@ -565,11 +641,6 @@ def draft_picks():
         }
     else:
         comp = None
-
-    # Every row has the same season (the WHERE above), so read it off the
-    # first one. An empty list is falsy, so an empty table gives None
-    # instead of crashing on picks[0] (IndexError).
-    season = picks[0]["season"] if picks else None
 
     # Show the "Projected" badge if ANY pick's slot isn't locked in yet.
     # `!= 0` (not `== 1`) on purpose: a pick with no draft_order row at all

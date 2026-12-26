@@ -71,26 +71,49 @@ def create_tables():
         )
     """)
 
+    # One row per season. Sleeper makes a brand-new league_id every year,
+    # and previous_league_id links back to last year's (NULL for 2026, the
+    # league's first season). Filled by insert_league() on every refresh.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS leagues (
+            season INTEGER PRIMARY KEY,
+            league_id TEXT NOT NULL,
+            previous_league_id TEXT
+        )
+    """)
+
+    # Every table below that's keyed by week (or by roster_id alone) has
+    # `season` at the front of its key, so 2027 Week 1 gets its own rows
+    # instead of INSERT OR REPLACE-ing right over 2026 Week 1.
+    # NOTE: IF NOT EXISTS never changes a table that's already there, so
+    # these shapes only apply to a brand-new database. An existing one
+    # gets them from migrations/001_add_season.py.
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS weekly_scores (
+            season INTEGER NOT NULL,
             roster_id INTEGER,
             week INTEGER,
             points REAL,
-            PRIMARY KEY (roster_id, week),
+            PRIMARY KEY (season, roster_id, week),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
         )
     """)
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS survivor_status (
-            roster_id INTEGER PRIMARY KEY,
+            season INTEGER NOT NULL,
+            roster_id INTEGER,
             week_eliminated INTEGER,
+            PRIMARY KEY (season, roster_id),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
         )
     """)
 
+    # season is just a column here, not part of the key: Sleeper's
+    # transaction_id is already unique across seasons.
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS faab_transactions (
+            season INTEGER NOT NULL,
             transaction_id TEXT,
             player TEXT,
             roster_id INTEGER,
@@ -116,31 +139,34 @@ def create_tables():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS league_status (
             id INTEGER PRIMARY KEY CHECK (id = 1),
-            current_week INTEGER
+            current_week INTEGER,
+            current_season INTEGER
         )
     """)
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS start_sit (
+            season INTEGER NOT NULL,
             roster_id INTEGER,
             week INTEGER,
             pf REAL,
             max_pf REAL,
             percentage REAL,
-            PRIMARY KEY (roster_id, week),
+            PRIMARY KEY (season, roster_id, week),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
         )
     """)
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS standings (
+            season INTEGER NOT NULL,
             roster_id INTEGER,
             wins INTEGER,
             losses INTEGER,
             pf REAL,
             max_pf REAL,
             rank INTEGER,
-            PRIMARY KEY (roster_id),
+            PRIMARY KEY (season, roster_id),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
         )
     """)
@@ -179,6 +205,46 @@ def create_tables():
     # transaction.
     connection.commit()
     connection.close()
+
+
+def get_season(league_info):
+    """The league's season as an int. Sleeper sends it as a string
+    ("2026"), and every table stores it as an INTEGER, so this converts
+    in exactly one place. Comparing "2026" to 2026 is never equal, in
+    Python or in SQLite, so a missed conversion would quietly match nothing.
+    """
+    return int(league_info["season"])
+
+
+def insert_league(league_id):
+    """Record which league_id belongs to which season in `leagues`.
+
+    Sleeper gives each season a new league_id, so this is the lookup
+    table that ties every season's rows back to the league they came
+    from (and, through previous_league_id, to the season before it).
+
+    Wrapped in try/except like insert_teams.
+    """
+    connection = None
+    try:
+        league_info = get_league_info(league_id)
+
+        connection = get_connection()
+        connection.execute(
+            """
+            INSERT OR REPLACE INTO leagues (season, league_id, previous_league_id)
+            VALUES (?, ?, ?)
+            """,
+            (get_season(league_info), league_id, league_info.get("previous_league_id")),
+        )
+        connection.commit()
+    except requests.exceptions.RequestException:
+        logging.error("insert_league: Sleeper API call failed, skipping this refresh")
+        if connection:
+            connection.rollback()
+    finally:
+        if connection:
+            connection.close()
 
 
 def insert_teams(league_id):
@@ -255,6 +321,7 @@ def insert_weekly_scores(league_id):
         # "leg" is Sleeper's field name for the most recent completed/current
         # week -- same field calculations.py uses for this.
         last_played_week = league_info["settings"]["leg"]
+        season = get_season(league_info)
 
         connection = get_connection()
         cursor = connection.cursor()
@@ -265,10 +332,10 @@ def insert_weekly_scores(league_id):
             for matchup in matchups:
                 cursor.execute(
                     """
-                    INSERT OR REPLACE INTO weekly_scores (roster_id, week, points)
-                    VALUES (?, ?, ?)
+                    INSERT OR REPLACE INTO weekly_scores (season, roster_id, week, points)
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (matchup["roster_id"], week, matchup["points"]),
+                    (season, matchup["roster_id"], week, matchup["points"]),
                 )
 
         connection.commit()
@@ -307,8 +374,8 @@ def insert_league_status(league_id):
         cursor = connection.cursor()
 
         cursor.execute(
-            "INSERT OR REPLACE INTO league_status (id, current_week) VALUES (1, ?)",
-            (current_week,),
+            "INSERT OR REPLACE INTO league_status (id, current_week, current_season) VALUES (1, ?, ?)",
+            (current_week, get_season(league_info)),
         )
 
         connection.commit()
@@ -340,6 +407,7 @@ def insert_survivor_status(league_id):
     connection = None
     try:
         eliminations, survivors = get_survivor_results(league_id)
+        season = get_season(get_league_info(league_id))
 
         connection = get_connection()
         cursor = connection.cursor()
@@ -347,19 +415,19 @@ def insert_survivor_status(league_id):
         for week, roster_id, _team_name, _points in eliminations:
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO survivor_status (roster_id, week_eliminated)
-                VALUES (?, ?)
+                INSERT OR REPLACE INTO survivor_status (season, roster_id, week_eliminated)
+                VALUES (?, ?, ?)
                 """,
-                (roster_id, week),
+                (season, roster_id, week),
             )
 
         for roster_id, _team_name in survivors:
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO survivor_status (roster_id, week_eliminated)
-                VALUES (?, NULL)
+                INSERT OR REPLACE INTO survivor_status (season, roster_id, week_eliminated)
+                VALUES (?, ?, NULL)
                 """,
-                (roster_id,),
+                (season, roster_id),
             )
 
         connection.commit()
@@ -396,6 +464,7 @@ def insert_faab_transactions(league_id):
     try:
         league_info = get_league_info(league_id)
         last_played_week = league_info["settings"]["leg"]
+        season = get_season(league_info)
 
         player_names = get_player_names()
 
@@ -417,10 +486,10 @@ def insert_faab_transactions(league_id):
                     cursor.execute(
                         """
                         INSERT OR REPLACE INTO faab_transactions
-                            (transaction_id, player, roster_id, week, amount_spent)
-                        VALUES (?, ?, ?, ?, ?)
+                            (season, transaction_id, player, roster_id, week, amount_spent)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
-                        (transaction["transaction_id"], player_name, roster_id, week, amount_spent),
+                        (season, transaction["transaction_id"], player_name, roster_id, week, amount_spent),
                     )
 
         connection.commit()
@@ -441,6 +510,7 @@ def insert_standings(league_id):
     connection = None
     try:
         standings = get_standings(league_id)
+        season = get_season(get_league_info(league_id))
 
         connection = get_connection()
         cursor = connection.cursor()
@@ -448,10 +518,10 @@ def insert_standings(league_id):
         for rank, (roster_id, _team_name, wins, losses, pf, max_pf) in enumerate(standings, start=1):
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO standings (roster_id, wins, losses, pf, max_pf, rank)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO standings (season, roster_id, wins, losses, pf, max_pf, rank)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (roster_id, wins, losses, pf, max_pf, rank)
+                (season, roster_id, wins, losses, pf, max_pf, rank)
             )
 
         connection.commit()
@@ -539,7 +609,7 @@ def insert_start_sit(league_id):
 
     Sleeper only exposes PF/Max PF as running season totals, not a
     per-week history, so each call here writes ONE row per team for
-    "as of this week." Since start_sit's primary key is (roster_id, week),
+    "as of this week." Since start_sit's primary key is (season, roster_id, week),
     re-running this every week (rather than overwriting the same row)
     naturally builds up a real week-by-week history over the season.
 
@@ -549,6 +619,7 @@ def insert_start_sit(league_id):
     try:
         league_info = get_league_info(league_id)
         current_week = league_info["settings"]["leg"]
+        season = get_season(league_info)
 
         start_sit_results = get_start_sit_percentages(league_id)
 
@@ -558,10 +629,10 @@ def insert_start_sit(league_id):
         for roster_id, _team_name, percentage, pf, max_pf in start_sit_results:
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO start_sit (roster_id, week, pf, max_pf, percentage)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO start_sit (season, roster_id, week, pf, max_pf, percentage)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (roster_id, current_week, pf, max_pf, percentage),
+                (season, roster_id, current_week, pf, max_pf, percentage),
             )
 
         connection.commit()
@@ -587,6 +658,7 @@ def refresh_all_data(league_id=LEAGUE_ID):
     running.
     """
     create_tables()
+    insert_league(league_id)
     insert_teams(league_id)
     insert_league_status(league_id)
     insert_weekly_scores(league_id)
@@ -601,6 +673,9 @@ def refresh_all_data(league_id=LEAGUE_ID):
 if __name__ == "__main__":
     create_tables()
     print(f"Tables created in {DB_NAME}")
+
+    insert_league(LEAGUE_ID)
+    print("League inserted")
 
     insert_teams(LEAGUE_ID)
     print("Teams inserted")
