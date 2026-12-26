@@ -751,6 +751,17 @@ def insert_draft_order(league_id):
             if order_league_id is None:
                 return  # league's first season: no prior results to order by
 
+        # Preseason (e.g. 2027 summer, after the 2027 rookie draft, before
+        # Week 1 is played): everyone is 0-0, so any order would be made
+        # up. Store no order at all; the board shows "Order TBD" and keeps
+        # showing who owns each pick. Starts filling once Week 1 is final
+        # (Sleeper only counts a win/loss after the week is over).
+        if all(wins + losses == 0 for _rid, _name, wins, losses, _pf, _max_pf
+               in get_standings(order_league_id)):
+            cursor.execute("DELETE FROM draft_order WHERE season = ?", (target_season,))
+            connection.commit()
+            return
+
         draft_order = get_draft_order(order_league_id)
 
         for roster_id, slot, projected in draft_order:

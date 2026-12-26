@@ -578,8 +578,12 @@ def draft_picks():
     JOIN teams orig on orig.roster_id = dp.original_roster_id
     LEFT JOIN draft_order d on d.roster_id = dp.original_roster_id AND d.season = dp.season
     WHERE dp.season = (SELECT MAX(season) from draft_picks)
-    ORDER BY dp.round, slot
+    ORDER BY dp.round, slot, orig.team_name COLLATE NOCASE
     """)
+    # The team-name tiebreak matters in the preseason, when draft_order is
+    # empty and every slot is NULL: without it, each round could come back
+    # in a different order and the columns wouldn't line up under the
+    # header row. With it, the columns are alphabetical until Week 1.
 
     # 3. fetchall() into a variable (catch the return value!), close the connection
     picks = cursor.fetchall()
@@ -648,10 +652,15 @@ def draft_picks():
     # definitely not final either. That also covers an empty draft_order.
     any_projected = any(row["projected"] != 0 for row in picks)
 
+    # No slot on ANY pick = no order stored yet (preseason, before Week 1,
+    # see insert_draft_order()). The board still shows who owns each pick.
+    order_tbd = bool(picks) and all(row["slot"] is None for row in picks)
+
     return render_template(
         "draft_picks.html",
         picks=picks,
         season=season,
+        order_tbd=order_tbd,
         any_projected=any_projected,
         comp=comp,
         comp_pick_round=COMP_PICK_ROUND,
