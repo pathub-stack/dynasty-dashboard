@@ -255,6 +255,15 @@ league's data. **Do this in both places** — they're separate files:
   service's Shell tab. Local and production are two independent files —
   fixing one doesn't touch the other.
 
+**NO LONGER TRUE as of 2026-12-15, do not delete the DB anymore:**
+`start_sit` holds weekly snapshots of running PF/Max PF totals that
+Sleeper doesn't keep, so it can't be regenerated. Render's
+`/var/data/dynasty.db` is the master copy. Schema changes are now
+migrations (copy rows into the new table shape), never a wipe. Back up
+first. The multi-season + ownership plan (Obsidian, logged 2026-12-15)
+replaces this checklist for the 2027 rollover. Original reasoning,
+kept for history:
+
 **Why:** the database is fully regenerable from the Sleeper API — nothing
 in it is hand-entered. Its tables (other than `page_visits`) are keyed by
 `roster_id`, which Sleeper only guarantees is unique *within one league*,

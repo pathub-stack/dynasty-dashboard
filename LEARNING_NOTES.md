@@ -2501,3 +2501,183 @@ Next .get() check needs unprompted dict-vs-key recall before going up.
 
 ---
 *Last updated: 2026-11-17*
+
+## Session 2026-12-03: 1.01 odds rerun (weeks 13-14 left)
+
+Reran `analysis/draft_odds.py` (needs the venv's Python, plain `python`
+said `No module named 'numpy'` because numpy only lives in venv).
+
+### What we found
+
+- I'm 3-9, 2045 League Champ is 2-10. My 1.01 odds dropped from ~82% (week
+  11) to **38.8%**. 2045 is now 60.3%, strlacky 0.9%.
+- ✅ **The tiebreak is already decided.** My Max PF is 1207.5, 2045's is
+  1520.5. A 313-point gap can't close in 2 weeks, so if we finish with the
+  same record I pick first (lower Max PF wins the tiebreak) in 100% of sims.
+- So the whole question reduces to: **2045 has to win at least as many of
+  the last 2 games as I do, minus one.** I'm one win ahead, so I need them
+  to win more games than me (1-0, 2-0, 2-1 split in their favor).
+- Rough single-game win chances from the sim: me ~19% wk13 (87 vs 116
+  projected), ~43% wk14 vs strlacky. 2045 ~38% wk13, ~45% wk14.
+
+### New concepts learned
+
+- ✅ **Conditional table = GROUP BY two columns.** Grouped the 10,000 seasons
+  by (my remaining wins, 2045's remaining wins) and averaged "got 1.01" in
+  each cell. Every cell came out ~0% or ~100%, which shows the outcome is
+  basically deterministic once you know those two numbers. The sim's only
+  real job now is estimating the single-game win odds.
+
+---
+
+## Session 2026-12-08: 1.01 odds with one week left + a trade what-if
+
+Reran `analysis/draft_odds.py` (venv Python again). Only Week 14 left.
+
+### What we found
+
+- I'm 3-10, 2045 League Champ is 3-10, strlacky 4-9. **1.01 = 87.9%,
+  1.02 = 12.1%.** Can't fall past 1.02.
+- I play strlacky, projected 73.5. Sim says I lose ~73% of the time.
+- The only way I lose 1.01: I win AND 2045 loses (they go 3-11, I go 4-10).
+  Same record either way = I keep 1.01 on the lower Max PF tiebreak.
+- **Trade what-if:** send Anthony Richardson + Romeo Doubs to CooseDaddy
+  (TariffsPaidMyDuesAskTrump), get Kyle McCord + CJ Daniels. My projection
+  drops to 66.6, my loss chance goes 72.8% -> 81.9%, **1.01 goes 87.9% ->
+  92.0%.** Ran it both as "players leave the league" and as "go to CooseDaddy"
+  and got the exact same numbers, because CooseDaddy isn't playing me or
+  2045 this week, so making their team better doesn't touch my race.
+
+### Q: How does the Monte Carlo simulation actually work?
+
+Monte Carlo = "I can't do the math directly, so I fake the future 10,000
+times and count." The percentages are literally
+`SELECT slot, COUNT(*) / 10000.0 FROM fake_seasons GROUP BY slot`.
+
+Four steps, one per section of the file:
+
+1. **Calibration: how wrong are projections?** For every completed week it
+   pulls every player's Sleeper projection and actual score and keeps
+   `actual / projected` (only for projections of 5+ pts, so a 0.5-point guy
+   scoring 8 doesn't create a 16x outlier). One pool of ratios per position.
+   A ratio of 1.4 = "scored 40% more than projected". Basically a
+   `SELECT actual/projected FROM player_weeks WHERE projected >= 5` result set
+   per position.
+2. **Lineups:** each team starts its best projected lineup (QB, 2 RB, 3 WR,
+   TE, 3 FLEX). Bye/injured players project 0 so they fall to the bench.
+   Assumes nobody tanks by benching starters (bylaws).
+3. **Simulate:** for each player, fake score = projection x a random ratio
+   drawn from that position's pool. Picking real past misses at random
+   instead of assuming a bell curve is called **bootstrapping**. Sum the
+   starters, higher team score wins, add to wins/PF/Max PF. Done 10,000
+   times at once with numpy arrays (rows = fake seasons, columns = teams),
+   which is the set-based UPDATE version instead of a cursor loop.
+4. **Draft slots:** in every fake season, rank by the bylaws: top 6 by wins
+   (PF tiebreak) make the playoffs, the other 6 pick 1.01-1.06 worst record
+   first, lower Max PF tiebreak. Playoff teams just get "7-12" since the
+   sim doesn't play out the bracket.
+
+- ✅ **Common random numbers.** Each player-week's random draws are seeded
+  off (seed, week, player id), so Richardson's 10,000 fake games are
+  identical whether he's on my team or CooseDaddy's. The only difference
+  between the "no trade" and "trade" runs is who he plays for, so the
+  change column is the trade's effect, not random noise. That's why the
+  CooseDaddy run matched the "removed" run to the decimal.
+- ❓ The ratio pool is league-wide by position, so a boom/bust guy and a
+  steady guy get the same spread. Would per-player variance matter? Ties
+  into the consistency.py idea.
+
+### Later in the session: in-season cup planning (for 2027)
+
+No repo code written, all of this is in Obsidian's `Dynasty Dashboard
+Feature.md` (cup section) so I can pick it back up.
+
+- ✅ **"Shadow" matchups.** Cup games reuse each team's real weekly score
+  against a cup opponent, separate from the Sleeper matchup. One lineup,
+  two results. Sleeper never knows the cup exists, the dashboard computes it
+  all from `weekly_scores`. Basically a self-join of `weekly_scores` on
+  week, using a cup schedule table instead of Sleeper's matchup_id.
+- Replayed 2026 with a scratch script (3 groups of 4, weeks 7-11):
+  TariffsPaidMyDuesAskTrump beat camwether in the final. Poop Island went
+  0-3 in groups. Mockup page: https://claude.ai/artifact/6zAJSZ3cjvSMGiCDUYJNDf
+- Leaning toward moving the 1.13 comp pick from start/sit % to the cup
+  winner, so no cash payouts change.
+- Discord idea: post recaps through a webhook (one POST of JSON to a secret
+  URL). Webhook URL goes in an env var, never the repo.
+- ❓ Does Sleeper's `/matchups/{week}` update live during games? Test on a
+  real Sunday before building anything "live".
+
+## Session 2026-12-15: Querying SQLite, a big schema gap, and a Puka/Achane what-if
+
+### What we built
+
+No repo code this session (on purpose). Wrote my first queries against
+`dynasty.db`, found out the database can't hold more than one season,
+planned the fix (it's in Obsidian, top of `Dynasty Dashboard Feature.md`),
+and ran a scratch what-if on my own team. **Change freeze until the
+season fix is done. Next session starts with backing up Render's DB.**
+
+### New concepts learned
+
+- ✅ **How to query the DB.** No `sqlite3` CLI installed. Options: DB
+  Browser for SQLite (basically SSMS), a VS Code SQLite extension, or
+  Python's built-in `sqlite3` module (what the app uses).
+- ✅ **SQLite vs SQL Server:** `LIMIT 10` instead of `TOP`,
+  `sqlite_master` instead of `INFORMATION_SCHEMA.TABLES`,
+  `PRAGMA table_info(t)` instead of `sp_help`. `group by 1` / `order by 2`
+  work the same.
+- ✅ **Season is missing from the keys.** `weekly_scores` and `start_sit`
+  are keyed `(roster_id, week)`, so 2027 Week 1 would `INSERT OR REPLACE`
+  right over 2026 Week 1, silently. Sleeper also makes a NEW `league_id`
+  every season (`previous_league_id` points back).
+- ✅ **`start_sit` can't be rebuilt.** It's weekly snapshots of running
+  totals Sleeper doesn't keep, so "delete dynasty.db and re-run" would lose
+  history. Render's copy is the master. Schema changes are migrations now
+  (copy rows into the new table shape), never a wipe.
+- ✅ **Ownership history = type 2 slowly changing dimension.** `roster_id`
+  is the franchise, `owner_id` is the person. Sleeper only knows the
+  CURRENT owner, so we have to record changes ourselves as they happen.
+  Decided: if an owner changes mid-week, that week counts for the OLD
+  manager.
+- ✅ **`VACUUM INTO` for backups.** The app writes `page_visits` on every
+  page load, so copying the file could catch it mid-write. `VACUUM INTO`
+  makes SQLite take a clean snapshot, like `BACKUP DATABASE` instead of
+  copying the .mdf while SQL Server is running.
+
+### Mistakes & fixes
+
+- `max(weeks)`: column is `week`. Also `max(week)` is the highest week
+  NUMBER, not how many weeks there are. `count(*)` counts the rows.
+- `count(case when ... then 1 else 0 end)` counted EVERY row. `count`
+  only skips NULL, and 0 isn't NULL. Either drop the `else 0` or use `sum`.
+- Integer division: 10 / 14 = 0. Multiply by `100.0` first.
+
+### Questions / still confused about ❓
+
+- ❓ Do old league IDs keep returning data after Sleeper renews the
+  league? Check after the 2027 renewal. Even if yes, `start_sit` still
+  needs our own copy.
+
+### Code snippets worth remembering
+
+```sql
+-- % of weeks under 100, per team
+select teams.team_name,
+  count(case when points < 100 then 1 end) as under_100,       -- no ELSE, non-matches are NULL, count skips them
+  round(100.0 * sum(case when points < 100 then 1 else 0 end)  -- sum adds up the 1s and 0s
+        / count(*), 1) as pct_under_100                         -- 100.0 forces decimal math
+from weekly_scores
+join teams on teams.roster_id = weekly_scores.roster_id
+group by 1                                                      -- group by the 1st column
+order by 2 desc;                                                -- sort by the 2nd column
+```
+
+### The what-if (scratch script, not in the repo)
+
+Puka + Achane healthy all year, league-average QB/TE (18.4 / 8.6 per
+week), opponents unchanged: **8-6 instead of 3-11**, ~#4, playoffs. PF
+1,153.9 -> 1,723.1. QB/TE alone only gets me to 5-9, Puka + Achane are
+the other ~448 points. Still 8-6 with Achane at his bad 2026 rate. Monte
+Carlo: 9-5 most likely (46%), never under 8 wins. Weak spots in that
+lineup: the 2nd RB until Jonah Coleman showed up in Week 8, and Chris
+Bell (8 starts, 4.8 avg). Irony: 8-6 means no 1.01.
