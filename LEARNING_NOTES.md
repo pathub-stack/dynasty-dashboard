@@ -2811,3 +2811,11 @@ JOIN weekly_scores b
  AND b.roster_id <> a.roster_id    -- but the OTHER team
 WHERE a.season = 2026;
 ```
+
+### Later the same day (part 2 addendum)
+- ✅ Payout fix went live: weekly highs regular season only ($350), 1st place $1,005. Synced `BYLAWS.md` from the Doc twice (payouts, then comp pick no longer tradeable).
+- ✅ `RUNBOOK.md` now has Part 1 (what to do in Sleeper: renew, rookie draft setup, offseason settings) before Part 2 (switch the dashboard).
+- ✅ Comp pick 1.13: Sleeper has no comp pick slot. Plan is the r/DynastyFF method: pause after 1.12, commissioner adds the player to the team's roster, resume. Sleeper's own "extra round" workaround is the backup.
+- ✅ `HOWTO.md`: the everyday jobs I can do without Claude (health check, git loop, undo with `git revert`, backups, bylaws sync).
+- Mistake: I'd been told failed refreshes log "refresh was skipped" -- the real text is "Sleeper API call failed, skipping this refresh", and code crashes show as a `Traceback`. Lesson: grep the code for the exact message before writing docs about it.
+- ❓ First draft day: does the hand-added comp pick player disappear from the draft pool when the draft resumes?
