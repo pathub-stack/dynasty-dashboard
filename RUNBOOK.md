@@ -55,10 +55,24 @@ then drop the ❓.
   itself. Check every gold (traded) tile on the Draft Picks board
   against Sleeper's draft board before draft day.
 - Comp pick 1.13 (start/sit % leader, shown on the board's Comp
-  column): the commissioner adds it manually before or during the
-  draft. ❓ How to add a 13th pick to a Sleeper round hasn't been worked
-  out yet. If it gets traded during the draft, the commissioner has to
-  be told, so the right manager picks.
+  column): the commissioner adds it manually during the draft. Sleeper
+  has no comp pick feature; its workaround
+  (support.sleeper.com, "How to add compensatory picks"):
+  1. Before the draft, add one extra round (5 -> 6) in the league's
+     general settings (supplemental draft rounds).
+  2. During the draft, pause after 1.12, go to the bottom of the draft
+     board, assign a pick to the comp pick team, then resume.
+  3. After the draft, set the rounds back to 5.
+  - ❓ Not tested yet: does that team pick right after 1.12, or only at
+    the end of the draft? A throwaway test league didn't work (2026-12-26).
+    To find out before draft day: ask Sleeper support, or try steps 1-2
+    on the real draft board while it's still pre-draft and undo them
+    (never press start).
+  - While the extra round exists, the dashboard's Draft Picks board
+    shows a 6th round too (it reads the league's round count). Harmless.
+  - Fallback if the pick only lands at the end: pause after 1.12, the
+    comp pick team announces its player, and the actual selection is
+    made in the extra-round slot. A league process call, not a site one.
 - Set the draft date, time, and pick timer, and tell the league.
 
 **D. Offseason settings (re-check after every renewal)**

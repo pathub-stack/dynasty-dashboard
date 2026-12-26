@@ -89,9 +89,7 @@ Each year, pick 1.13 (end of round 1) is awarded to the team with the highest st
 - PF = actual points scored
 - Max PF = maximum possible points if the perfect lineup had been set every week
 - Trackable on the matchup tab each week in Sleeper or on the [League Website](https://dynasty-dashboard-ijio.onrender.com/)
-- Commissioner manually awards the pick before the rookie draft
 - Pick is manually added by the commissioner during the rookie draft
-- The pick can be traded during the rookie draft. The commissioner needs to be alerted of the trade to ensure the correct manager gets awarded the pick.
 
 ---
 
