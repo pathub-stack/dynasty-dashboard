@@ -20,6 +20,65 @@ wouldn't carry over.
 From the renewal on, pick trades happen in the new league, and the
 Draft Picks board can't see them until `LEAGUE_ID` points there.
 
+## Part 1: In Sleeper (commissioner)
+
+The order matters: finish the season, renew, switch the dashboard
+(Part 2) right away, then set up the offseason and the rookie draft.
+Items marked ❓ come from Sleeper community posts and haven't been
+checked in this league yet: confirm them in Sleeper the first time and
+then drop the ❓.
+
+**A. Before renewing**
+- Championship week (Week 17) is final, and the dashboard's home page
+  shows the champion and runner-up.
+- Pay out per the bylaws (1st, 2nd, season high, weekly highs, survivor).
+  The home page payout tiles show who won what.
+- Confirm who is coming back for next season (and find replacements
+  for anyone leaving) before renewing.
+- Finish any trades or moves that should count for the old season.
+  ❓ Renewing reportedly locks the old season's league, and moves made
+  between the championship and the renewal may not carry over.
+
+**B. Renew**
+- Use Sleeper's **Renew League** in the commissioner's league settings.
+  Renew, never create a new league (see above).
+- Then go straight to **Part 2** below so the dashboard follows the new
+  league before any pick trades happen.
+
+**C. Rookie draft setup (bylaws: Rookie Draft, Compensatory Picks)**
+- Format: 5 rounds, **linear** (not snake).
+- Draft order: copy it from the dashboard's Draft Picks board once every
+  slot is final (no "Projected" badge). It already applies the bylaws:
+  1.01-1.06 = non-playoff teams by record (ties: lower Max PF picks
+  first), 1.07-1.12 by playoff finish.
+- Traded picks: ❓ Sleeper should move them to their new owners by
+  itself. Check every gold (traded) tile on the Draft Picks board
+  against Sleeper's draft board before draft day.
+- Comp pick 1.13 (start/sit % leader, shown on the board's Comp
+  column): the commissioner adds it manually before or during the
+  draft. ❓ How to add a 13th pick to a Sleeper round hasn't been worked
+  out yet. If it gets traded during the draft, the commissioner has to
+  be told, so the right manager picks.
+- Set the draft date, time, and pick timer, and tell the league.
+
+**D. Offseason settings (re-check after every renewal)**
+- ❓ Waivers: regular-season waiver rules don't run the offseason.
+  Choose an offseason waiver type in Sleeper's settings:
+  - FA (first come, first served)
+  - Waivers (processed daily)
+  - Waivers, then FA
+  - Locked (no adds at all)
+- ❓ **Allow moves pre-draft**: turn this on if teams should be able to
+  trade and add players before the rookie draft.
+- FAAB: check every team is back to the $200 budget for the new season
+  (bylaws: $200 per season). ❓ Not yet confirmed whether renewing resets it.
+- Bylaws Doc: update the dates (rookie draft, buy-in due date,
+  "Last Updated") and add a Change Log line for any rule changes.
+  Then ask Claude Code to re-sync `BYLAWS.md`.
+- Collect buy-ins for the new season.
+
+## Part 2: Switch the dashboard
+
 **Before switching:**
 1. Wait until the commissioner has renewed the league, and the old
    season is fully over (championship week final, old league status
