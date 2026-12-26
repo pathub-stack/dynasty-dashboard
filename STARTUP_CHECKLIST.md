@@ -9,7 +9,7 @@ Follow these steps every time you open VS Code to make sure you're in the right 
 **File → Open Folder** → navigate to `dynasty-dashboard` on your Desktop
 
 ```
-C:\Users\patri\Desktop\code-projects\dynasty-dashboard
+C:\Users\patri\Desktop\Folders\code-projects\dynasty-dashboard
 ```
 
 ---
@@ -26,7 +26,7 @@ C:\Users\patri\Desktop\code-projects\dynasty-dashboard
 
 ✅ You should see `(venv)` at the start of your terminal line:
 ```
-(venv) PS C:\Users\patri\Desktop\dynasty-dashboard>
+(venv) PS C:\Users\patri\Desktop\Folders\code-projects\dynasty-dashboard>
 ```
 
 > ⚠️ If you don't see `(venv)` — stop. Don't install anything. Re-run the command above.
@@ -40,12 +40,12 @@ pwd
 
 Should return:
 ```
-C:\Users\patri\Desktop\code-projects\dynasty-dashboard
+C:\Users\patri\Desktop\Folders\code-projects\dynasty-dashboard
 ```
 
 If it doesn't, navigate there:
 ```bash
-cd C:\Users\patri\Desktop\code-projects\dynasty-dashboard
+cd C:\Users\patri\Desktop\Folders\code-projects\dynasty-dashboard
 ```
 
 ---

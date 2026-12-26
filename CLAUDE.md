@@ -93,6 +93,7 @@ At the end of every coding session, update `LEARNING_NOTES.md` with a new entry.
 | `templates/index.html` | HTML for the dashboard |
 | `analysis/draft_odds.py` | Side project (2026-11-19), not used by the site: Monte Carlo sim of the rest of the regular season and rookie draft slot odds, with a `--trade` scenario. Own `analysis/requirements.txt` (numpy, pandas) |
 | `RUNBOOK.md` | Season rollover steps, run once a year after the league renews |
+| `HOWTO.md` | Everyday jobs the developer does without Claude (health check, git loop, undo, backups, bylaws sync). Keep it in step when a workflow changes |
 | `scripts/rollover_check.py` | Read-only checks to run after a season rollover (`python scripts/rollover_check.py <db path>`), see `RUNBOOK.md` |
 | `migrations/` | Numbered one-time schema migration scripts (`python migrations/NNN_name.py <db path>`). Test on a copy of a Render backup first. Backups live in gitignored `backups/` |
 | `requirements.txt` | Package list. Add new packages by hand, don't overwrite with `pip freeze` (gunicorn is only installed on Render, so freeze would drop it and break deploys) |
