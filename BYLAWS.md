@@ -4,7 +4,7 @@
 > This file is a copy of the official bylaws
 > [Google Doc](https://docs.google.com/document/d/1KgUXgfbAu_HS8g-gyoAOuM61vUQfypMwJbk64DlRxY8/edit),
 > which is what the website's Bylaws link opens. If the two ever
-> disagree, the Google Doc wins. Synced from the Doc on 2026-11-12.
+> disagree, the Google Doc wins. Synced from the Doc on 2026-12-26.
 
 ---
 
@@ -16,10 +16,10 @@
 - Payment method: Venmo @patisdoingstuff5
 
 ### Payout Structure
-- 1st Place: $930
+- 1st Place: $1,005
 - 2nd Place: $300
 - Season High Score: $60
-- Weekly High Score: $25/week × 17 weeks = $425
+- Regular Season Weekly High Score: $25/week × 14 weeks = $350
 - Survivor Pot: $85 (last team standing wins)
 - Season High Score, Weekly High Score & Survivor Pot will all be paid out at the end of the year with the championship pay-out.
 - Total: $1,800
@@ -201,7 +201,7 @@ Owners are expected to be active year-round. Minimum activity includes:
 ## Rule Changes
 - Major rule changes require 75% league participation and 55% in favor to pass
 - A follow-up vote will determine when approved changes take effect.
-- Commissioner may make minor rule adjustments in the best interest of the league. Significant pushback will result in a revert
+- Commissioner(s) may make minor rule adjustments in the best interest of the league. Significant pushback will result in a revert
 
 ---
 
@@ -236,7 +236,7 @@ the bylaws text above.
 - **Weekly high score:** single highest scorer each week wins $25
 - **Weekly high score ties:** higher start/sit % that week wins (decided 2026-11-07). NOT built into the dashboard yet: it still shows every tied team. Needs a per-week start/sit %, but Sleeper only gives season-to-date PF/Max PF, so it would come from the difference between two weekly `start_sit` snapshots
 - **Season high score ties:** $60 split evenly (decided 2026-11-07). The dashboard already shows "(tied)"
-- **Payouts total:** $930 + $300 + $60 + $425 + $85 = $1,800. 1st place was $870 until 2026-11-07, when the old payouts only added up to $1,740 and the unassigned $60 went to 1st place
+- **Payouts total:** $1,005 + $300 + $60 + $350 + $85 = $1,800. 1st place was $870 until 2026-11-07, when the old payouts only added up to $1,740 and the unassigned $60 went to 1st place. On 2026-12-26 weekly highs became regular season only (17 weeks → 14, $425 → $350) and the freed $75 also went to 1st place ($930 → $1,005)
 - **Season high score:** highest single-week score by any team across the season
 - **FAAB:** each team starts with $200, remaining budget tracked via the transactions endpoint
 - **IR slots:** 1

@@ -53,10 +53,10 @@ Build a browser-accessible dashboard that tracks:
 
 | Payout | Amount | Notes |
 |---|---|---|
-| 1st Place | $930 | Paid end of season |
+| 1st Place | $1,005 | Paid end of season |
 | 2nd Place | $300 | Paid end of season |
 | Season High Score | $60 | Paid end of season |
-| Weekly High Score | $25/week × 17 = $425 | Paid end of season |
+| Weekly High Score | $25/week × 14 regular-season weeks = $350 | Paid end of season |
 | Survivor Pot | $85 total | Last team standing wins, paid end of season |
 | **Total** | **$1,800** | 12 teams × $150 buy-in |
 

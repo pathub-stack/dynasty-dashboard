@@ -343,6 +343,8 @@ def home():
     # above, just GROUPed by team to count wins instead of listing each one.
     # Same current_week exclusion as Season High Score above -- the
     # in-progress week hasn't produced a decided weekly winner yet.
+    # Unlike Season High, only regular-season weeks pay the $25 (bylaws
+    # since 2026-12-26: 14 weeks, $350), so playoff weeks are cut off too.
     cursor.execute(
         """
         SELECT teams.team_name, COUNT(*) AS wins
@@ -350,6 +352,7 @@ def home():
         JOIN teams ON teams.roster_id = weekly_scores.roster_id
         WHERE weekly_scores.season = ?
           AND weekly_scores.week < ?
+          AND weekly_scores.week <= ?
           AND weekly_scores.points = (
             SELECT MAX(w2.points) FROM weekly_scores AS w2
             WHERE w2.season = weekly_scores.season AND w2.week = weekly_scores.week
@@ -357,7 +360,7 @@ def home():
         GROUP BY teams.roster_id
         ORDER BY wins DESC, teams.team_name COLLATE NOCASE
         """,
-        (season, current_week),
+        (season, current_week, REGULAR_SEASON_END_WEEK),
     )
     # The team_name tiebreak matters: with ORDER BY wins DESC alone, teams
     # tied on wins came back in whatever order SQLite's query plan walked
