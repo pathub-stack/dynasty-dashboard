@@ -116,6 +116,41 @@ def get_nfl_state():
     return cached_get("state", f"{sleeper.BASE_URL}/state/nfl")
 
 
+def get_locked_players(week, players):
+    """{player_id: actual_points} for every rostered player whose game is done.
+
+    Sleeper's matchups only say what each player has scored so far, and a
+    player who played and scored 0 looks the same as one who hasn't played
+    yet. So: any NFL team with a player who scored is treated as "played",
+    and EVERY rostered player on those teams is locked, zeros included.
+    (Assumes the games that have started are also over, which is true when
+    this runs between Thursday night and Sunday.)
+    """
+    matchups = get_matchups(week)
+    played_teams = {
+        players.get(pid, {}).get("team")
+        for m in matchups for pid, pts in (m.get("players_points") or {}).items() if pts
+    }
+    played_teams.discard(None)
+    locked = {}
+    for m in matchups:
+        for pid, pts in (m.get("players_points") or {}).items():
+            if players.get(pid, {}).get("team") in played_teams:
+                locked[pid] = pts or 0.0
+    return locked
+
+
+def locked_lineups(week, locked):
+    """{player_id: True if started, False if benched} for locked players."""
+    started = {pid for m in get_matchups(week) for pid in (m.get("starters") or [])}
+    return {pid: pid in started for pid in locked}
+
+
+def lineup_total(starters, projections, locked):
+    """Projected lineup total, using real points for players already done."""
+    return sum(locked.get(p, projections.get(p, 0.0)) for p in starters)
+
+
 # ---------------------------------------------------------------------------
 # Step 1: how wrong are projections? (calibration)
 # ---------------------------------------------------------------------------
@@ -242,12 +277,14 @@ def simulated_player_scores(pid, week, projection, position, pools, n_sims, seed
 
 
 def simulate(rosters, standings, schedule, projections_by_week, positions_by_id, pools,
-             n_sims, seed):
+             n_sims, seed, locked=None):
     """Play out every remaining week n_sims times.
 
     rosters:  {roster_id: [player_id, ...]} (startable players only)
     standings: {roster_id: {"wins", "losses", "pf", "max_pf"}} as of today
     schedule: {week: [(roster_a, roster_b), ...]}
+    locked:   {week: {player_id: actual_points}} for players whose NFL game
+              is already over this week. They score exactly that in every sim.
 
     Returns three 2D arrays (sims x teams): final wins, pf, max_pf, plus
     the roster_id that each column belongs to.
@@ -260,8 +297,10 @@ def simulate(rosters, standings, schedule, projections_by_week, positions_by_id,
     pf = np.tile([standings[r]["pf"] for r in team_ids], (n_sims, 1)).astype(float)
     max_pf = np.tile([standings[r]["max_pf"] for r in team_ids], (n_sims, 1)).astype(float)
 
+    locked = locked or {}
     for week, games in schedule.items():
         projections = projections_by_week[week]
+        week_locked = locked.get(week, {})
         week_points = np.zeros((n_sims, n_teams))
         for rid in team_ids:
             players = rosters[rid]
@@ -269,6 +308,7 @@ def simulate(rosters, standings, schedule, projections_by_week, positions_by_id,
                 continue
             positions = np.array([positions_by_id.get(p) for p in players])
             scores = np.column_stack([
+                np.full(n_sims, week_locked[p]) if p in week_locked else
                 simulated_player_scores(p, week, projections.get(p, 0.0),
                                         positions_by_id.get(p), pools, n_sims, seed)
                 for p in players
@@ -479,10 +519,25 @@ def main():
         schedule[week] = [tuple(pair) for pair in by_matchup.values() if len(pair) == 2]
 
     projections_by_week = {w: get_projections(season, w) for w in remaining_weeks}
+
+    # Mid-week reruns (say, after Thursday night): players whose NFL game is
+    # already over keep their real score, and their lineup spot is locked.
+    locked = {current_week: get_locked_players(current_week, players)}
+    for pid, started in locked_lineups(current_week, locked[current_week]).items():
+        # choose_starters() only ranks by projection, so steer it: a locked
+        # starter outranks everyone, a locked bench player ranks below a
+        # player on bye. The real score comes from `locked`, not from this.
+        projections_by_week[current_week][pid] = 1e6 if started else -1.0
     pools, calibration = build_calibration(season, completed_weeks, positions_by_id)
 
     my_id = find_team(args.team, teams)
     my_name = teams[my_id]["team_name"]
+
+    if locked[current_week]:
+        mine = [f"{names_by_id.get(p, p)} {pts:.1f}" for p, pts in locked[current_week].items()
+                if p in rosters[my_id] and projections_by_week[current_week][p] > 0]
+        print(f"\nWeek {current_week} already played: {len(locked[current_week])} rostered players locked"
+              f" (my locked starters: {', '.join(mine) or 'none'})")
 
     print(f"\n{my_name}: currently {standings[my_id]['wins']}-{standings[my_id]['losses']}, "
           f"simulating weeks {remaining_weeks[0]}-{remaining_weeks[-1]} "
@@ -497,7 +552,7 @@ def main():
     print("\nMy projected starters by week (bye/out players fall to the bench):")
     for week in remaining_weeks:
         starters = choose_starters(rosters[my_id], projections_by_week[week], positions_by_id)
-        total = sum(projections_by_week[week].get(p, 0.0) for p in starters)
+        total = lineup_total(starters, projections_by_week[week], locked.get(week, {}))
         opponent = next(b if a == my_id else a for a, b in schedule[week] if my_id in (a, b))
         print(f"  Wk {week} vs {teams[opponent]['team_name']}: projected {total:.1f}")
 
@@ -506,7 +561,8 @@ def main():
 
     def run(roster_set):
         team_ids, wins, pf, max_pf = simulate(roster_set, standings, schedule, projections_by_week,
-                                              positions_by_id, pools, args.sims, args.seed)
+                                              positions_by_id, pools, args.sims, args.seed,
+                                              locked)
         slots = draft_slots(team_ids, wins, pf, max_pf)
         return team_ids, wins, slots
 
@@ -527,7 +583,7 @@ def main():
         print("My projected lineup totals AFTER the trade:")
         for week in remaining_weeks:
             starters = choose_starters(traded[my_id], projections_by_week[week], positions_by_id)
-            total = sum(projections_by_week[week].get(p, 0.0) for p in starters)
+            total = lineup_total(starters, projections_by_week[week], locked.get(week, {}))
             print(f"  Wk {week}: projected {total:.1f}")
         after = run(traded)
 
