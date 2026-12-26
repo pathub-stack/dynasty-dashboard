@@ -313,6 +313,11 @@ delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
 - Draft order: while the 2027 rookie draft isn't done, `insert_draft_order()`
   orders it from the PREVIOUS league's results, and never touches an
   order once every slot is final.
+- Board rollover: once the 2027 rookie draft is `complete` in Sleeper,
+  the board switches to 2028 picks (traded picks included). Until Week 1
+  of 2027 is final, it shows "Order TBD" (no `draft_order` rows,
+  alphabetical columns), then a projected order from 2027 standings.
+  This only works if `LEAGUE_ID` was switched BEFORE the rookie draft.
 - Owner changes: `insert_teams()` closes/opens `team_owners` rows on
   every refresh. An offseason change credits all of 2026 to the old
   owner and 2027 onward to the new one.
