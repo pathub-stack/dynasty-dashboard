@@ -55,24 +55,24 @@ then drop the ❓.
   itself. Check every gold (traded) tile on the Draft Picks board
   against Sleeper's draft board before draft day.
 - Comp pick 1.13 (start/sit % leader, shown on the board's Comp
-  column): the commissioner adds it manually during the draft. Sleeper
-  has no comp pick feature; its workaround
-  (support.sleeper.com, "How to add compensatory picks"):
-  1. Before the draft, add one extra round (5 -> 6) in the league's
-     general settings (supplemental draft rounds).
-  2. During the draft, pause after 1.12, go to the bottom of the draft
-     board, assign a pick to the comp pick team, then resume.
-  3. After the draft, set the rounds back to 5.
-  - ❓ Not tested yet: does that team pick right after 1.12, or only at
-    the end of the draft? A throwaway test league didn't work (2026-12-26).
-    To find out before draft day: ask Sleeper support, or try steps 1-2
-    on the real draft board while it's still pre-draft and undo them
-    (never press start).
-  - While the extra round exists, the dashboard's Draft Picks board
-    shows a 6th round too (it reads the league's round count). Harmless.
-  - Fallback if the pick only lands at the end: pause after 1.12, the
-    comp pick team announces its player, and the actual selection is
-    made in the extra-round slot. A league process call, not a site one.
+  column): Sleeper has no comp pick slot, so the commissioner makes it
+  by hand during the draft. Method other leagues have used for years
+  (r/DynastyFF answer, 2026-12-26):
+  1. Before the draft: make sure the comp pick team will have an open
+     roster or taxi spot after round 1 (bylaws: 23 active + 4 taxi).
+  2. After pick 1.12: **pause the draft**. The comp pick team names its
+     player.
+  3. Commissioner adds that player to the comp pick team's roster with
+     Sleeper's commissioner tools (add player to a team).
+  4. Resume the draft, and post the pick in the league chat, since
+     Sleeper's draft results won't show it.
+  - ❓ First time: check the added player no longer shows as available
+    when the draft resumes. If he does, tell the league he's taken.
+  - No extra round needed, so the dashboard's board stays at 5 rounds.
+  - Sleeper's own article ("How to add compensatory picks") describes a
+    different workaround: add an extra round, then assign one of its
+    picks from the bottom of the board. Unclear whether that pick comes
+    right after 1.12, so it's only the backup plan.
 - Set the draft date, time, and pick timer, and tell the league.
 
 **D. Offseason settings (re-check after every renewal)**
