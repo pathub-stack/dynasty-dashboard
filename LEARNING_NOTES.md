@@ -2772,3 +2772,42 @@ cur.execute("BEGIN")       # BEGIN TRAN
 # ... every statement ...
 cur.execute("COMMIT")      # or ROLLBACK in the except block
 ```
+
+---
+
+## Session 2026-12-26 (part 2): matchup_id, Order TBD, runbook, history planning, payouts
+
+### What we built
+- `weekly_scores.matchup_id` (migrations/003) -- the two rows with the same season + week + matchup_id played each other. Backfilled all of 2026 from Sleeper. Render said: 192 rows, 94 games, 4 byes.
+- `season_results` table -- champion / runner-up / 3rd place, filled automatically once the title game is final.
+- Draft board shows "Order TBD" in the preseason but still shows traded picks with their new owners.
+- `RUNBOOK.md` -- the yearly season rollover steps, moved out of CLAUDE.md, plus `scripts/rollover_check.py` to compare before/after numbers.
+- Planned the League History + Team History pages (phone-first) and built a clickable mockup. Plan lives in Claude's plan file; nothing coded yet.
+- Payouts changed in the bylaws: weekly high is regular season only (14 × $25 = $350), and the freed $75 went to 1st place ($1,005). Fixed the home page, which was counting a playoff week as a weekly high win.
+
+### New concepts learned
+- ✅ **Self-join** -- matchup_id is how you find an opponent: join `weekly_scores` to itself on season + week + matchup_id where the roster_id is different. Same as joining an employees table to itself to find each person's manager.
+- ✅ **Lookup table vs stored totals** -- the planned `payouts` table stores one row per payout type per season (champion 1005, weekly_high 25...). A year's winnings are a SUM computed at query time, never stored. Like keeping order lines and summing them instead of storing an order total that can drift.
+- ✅ **Phone-first design** -- most of the league looks at this on their phones. Rule: no wide tables on phones, rows become stacked cards; long lists show 5 then "Show all".
+- **Deploy order for a schema change**: push → wait for the deploy to go live → run the migration in the Render Shell right away. Between those two, the hourly refresh fails (new code, old table), but pages stay up.
+
+### Mistakes & fixes
+- The home page's weekly high tally used `week < current_week`, which quietly included Week 15 (a playoff week) once it finished. mattisworth showed 5× / $125 instead of 4× / $100. Fix: also filter `week <= REGULAR_SEASON_END_WEEK`. Lesson: "finished weeks" and "weeks that pay" aren't the same filter.
+- I called mattisworth "still alive" in survivor -- they'd already won it when Tariffs went out in Week 11. Wording matters when money is involved.
+
+### Questions / still confused about ❓
+- ❓ Do old Sleeper leagues keep answering the API after a renewal? (Also in RUNBOOK.md.) Nothing breaks if not -- the bracket can be rebuilt from stored data.
+- ❓ For the history page I'm writing the simpler queries myself (career W-L, money list) -- practice GROUP BY + JOIN on `team_owners` dates.
+
+### Code snippets worth remembering
+```sql
+-- who played whom: self-join on matchup_id
+SELECT a.week, a.roster_id, a.points, b.roster_id AS opp, b.points AS opp_pts
+FROM weekly_scores a
+JOIN weekly_scores b
+  ON b.season = a.season           -- same season
+ AND b.week = a.week               -- same week
+ AND b.matchup_id = a.matchup_id   -- same game
+ AND b.roster_id <> a.roster_id    -- but the OTHER team
+WHERE a.season = 2026;
+```
