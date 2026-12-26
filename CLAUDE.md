@@ -92,6 +92,7 @@ At the end of every coding session, update `LEARNING_NOTES.md` with a new entry.
 | `app.py` | Flask web app |
 | `templates/index.html` | HTML for the dashboard |
 | `analysis/draft_odds.py` | Side project (2026-11-19), not used by the site: Monte Carlo sim of the rest of the regular season and rookie draft slot odds, with a `--trade` scenario. Own `analysis/requirements.txt` (numpy, pandas) |
+| `scripts/rollover_check.py` | Read-only checks to run after a season rollover (`python scripts/rollover_check.py <db path>`), see the runbook |
 | `migrations/` | Numbered one-time schema migration scripts (`python migrations/NNN_name.py <db path>`). Test on a copy of a Render backup first. Backups live in gitignored `backups/` |
 | `requirements.txt` | Package list. Add new packages by hand, don't overwrite with `pip freeze` (gunicorn is only installed on Render, so freeze would drop it and break deploys) |
 
@@ -106,18 +107,19 @@ and built (dark theme, Oswald headings, a real dashboard home page with
 bar-chart cards and a payout summary) and approved. Only optional item
 left is charts, not requested for v1.
 
-Switched from `TEST_LEAGUE_ID` to the real `LEAGUE_ID` on 2026-08-23
-(Pre-Release Checklist below), done locally and confirmed working. The
-real league is still `pre_draft` status, so every stat table is
-genuinely empty (no games played yet) -- fixed three real bugs in
+Switched from `TEST_LEAGUE_ID` to the real `LEAGUE_ID` on 2026-08-23,
+locally and on Render. (That switch used a delete-and-rebuild
+checklist, retired 2026-12-26: the DB can't be rebuilt anymore, see the
+Season Rollover Runbook.) While the league was still `pre_draft`, every
+stat table was genuinely empty -- fixed three real bugs in
 `calculations.py` this uncovered (`get_survivor_results()` and
 `get_season_high_scores()` both crashed calling `min()`/`max()` on an
 empty week's matchups, and `get_start_sit_percentages()` crashed on a
 missing `fpts_decimal` key pre-season) plus a related bug in `app.py`'s
 `survivor_leader` logic, which was picking an arbitrary "leader" out of
 several still-alive teams instead of only declaring one once exactly one
-team remains. Render's copy still needs the same switch -- see the
-Pre-Release Checklist.
+team remains. The same pre-season state comes back every summer after
+the rollover, and those fixes cover it.
 
 ---
 
@@ -278,9 +280,20 @@ The dashboard keeps every season in the same tables, keyed by `season`,
 so rolling over is just pointing `LEAGUE_ID` at the new league. **Never
 delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
 
+**The league MUST be renewed, not recreated.** The commissioner uses
+Sleeper's "Renew League" once the season is over. A brand-new league
+has no `previous_league_id`, so the dashboard can't find last season's
+results: the upcoming draft order would never be built, and pick trades
+wouldn't carry over.
+
+**Switch soon after the renewal**, not just "before the rookie draft".
+From the renewal on, pick trades happen in the new league, and the
+Draft Picks board can't see them until `LEAGUE_ID` points there.
+
 **Before switching:**
-1. Wait until the old season is fully over (championship played, league
-   status `complete`) and at least one refresh has run after that, so
+1. Wait until the commissioner has renewed the league, and the old
+   season is fully over (championship week final, old league status
+   `complete`), and at least one hourly refresh has run after that, so
    `standings`, `start_sit`, `team_seasons` and `draft_order` hold final
    values for the old season.
 2. Back up Render's DB (Render Shell):
@@ -290,24 +303,49 @@ delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
    (if the first connect says "is unavailable", retry after ~20 seconds)
 
 **Switch:**
-3. Find the new league_id: the number in the Sleeper league URL, or
-   check `https://api.sleeper.app/v1/league/<new id>` returns
-   `"previous_league_id": "<old LEAGUE_ID>"` and `"season": "2027"`.
+3. Find the new league_id (the number in the Sleeper league URL) and
+   open `https://api.sleeper.app/v1/league/<new id>` in a browser. It
+   must show `"season": "2027"` and `"previous_league_id":` the old
+   `LEAGUE_ID`. **If previous_league_id is null, STOP**: the league was
+   recreated instead of renewed (see above). Sort that out in Sleeper
+   before switching.
 4. In `sleeper.py`, set `LEAGUE_ID` to the new id (the old one stays
    recorded in the `leagues` table). `analysis/draft_odds.py` follows
    automatically, it imports `LEAGUE_ID`.
 5. Commit and push. Render redeploys and its startup refresh runs
    against the new league.
 
-**Check (Render Shell, `python -c "..."` or locally on a downloaded copy):**
-6. `SELECT * FROM leagues` -> 2 rows, the 2027 one with
-   `previous_league_id` = the 2026 id.
-7. `SELECT * FROM league_status` -> `current_season` = 2027.
-8. `SELECT season, COUNT(*) FROM start_sit GROUP BY season` -> 2026
-   still has its 192 rows. Same idea for `weekly_scores`.
-9. Live site: home page shows the empty pre-season state (2026 data is
-   still in the DB, just filtered out). Draft Picks still shows the
-   2027 board in the right order, and 1.13 comes from 2026 start/sit %.
+**Check:**
+6. Once the deploy is live, in the Render Shell:
+   `python scripts/rollover_check.py /var/data/dynasty.db`
+   (read-only; works on a downloaded copy too). Expect:
+   - `leagues`: 2 rows, 2027's `previous_league_id` = the 2026 id.
+   - `league_status`: `current_season` = 2027.
+   - Row counts per season: 2026 unchanged (`start_sit` 192,
+     `weekly_scores` 192, `faab_transactions` 92 as of 2026-12-26).
+   - Traded future picks: "every old trade carried over". If it lists
+     MISSING picks, check them against Sleeper's draft board before the
+     rookie draft (the dashboard shows whatever the new league says).
+7. Live site: home page shows the 2027 pre-season state (0-0 standings,
+   everyone alive in survivor; 2026 data is still in the DB, just
+   filtered out). Draft Picks still shows the 2027 board in the same
+   order as before the switch, and 1.13 comes from 2026 start/sit %.
+8. Optional, for local testing: copy the downloaded backup over your
+   local `dynasty.db` (`copy backups\dynasty-backup-pre2027.db dynasty.db`),
+   then run `python database.py` so it refreshes from the new league.
+
+**If something looks wrong:**
+- To undo the switch: `git revert` the `LEAGUE_ID` commit and push. The
+  dashboard goes back to showing 2026. Any 2027 rows already written are
+  harmless (they're in their own season) and get reused after the next
+  switch.
+- Only if 2026 data itself was damaged, restore the backup (Render
+  Shell). SQLite's backup API copies it safely even while the app is
+  running, like `RESTORE DATABASE` (copying the file over a live one
+  could corrupt it):
+  `python -c "import sqlite3; s = sqlite3.connect('/var/data/dynasty-backup-pre2027.db'); d = sqlite3.connect('/var/data/dynasty.db'); s.backup(d); d.close(); s.close(); print('restored')"`
+  Then revert `LEAGUE_ID` too, or the next hourly refresh will write
+  2027 rows again.
 
 **What handles itself (no action needed):**
 - Draft order: while the 2027 rookie draft isn't done, `insert_draft_order()`
@@ -317,72 +355,17 @@ delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
   the board switches to 2028 picks (traded picks included). Until Week 1
   of 2027 is final, it shows "Order TBD" (no `draft_order` rows,
   alphabetical columns), then a projected order from 2027 standings.
-  This only works if `LEAGUE_ID` was switched BEFORE the rookie draft.
 - Owner changes: `insert_teams()` closes/opens `team_owners` rows on
   every refresh. An offseason change credits all of 2026 to the old
   owner and 2027 onward to the new one.
-- ❓ Unverified until it happens: that the new league carries over
-  traded future picks (`/traded_picks`), and whether old league ids keep
-  returning data. Check the Draft Picks board against Sleeper's after the
-  switch.
+- ❓ Unverified until it happens: whether old league ids keep returning
+  data. Nothing reads the old league after the switch except the draft
+  order (only until it's final) and `rollover_check.py`.
 
 **Schema changes** from now on: a new numbered script in `migrations/`
 (copy `001`'s pattern: one transaction, row-count check, idempotent).
 Test it on a copy of a Render backup, push the code, then run it in the
 Render Shell right after the deploy goes live.
-
----
-
-## Pre-Release Checklist
-
-**Before switching from `TEST_LEAGUE_ID` to the real `LEAGUE_ID`** (in
-`sleeper.py`, and anywhere it's passed into `database.py`'s insert
-functions): delete the database file and re-run `database.py` (via its
-`create_tables()`/insert functions) to rebuild it fresh from the real
-league's data. **Do this in both places** — they're separate files:
-
-- **Locally:** `dynasty.db` in the project folder.
-- **On Render:** `/var/data/dynasty.db` on the persistent disk, via the
-  service's Shell tab. Local and production are two independent files —
-  fixing one doesn't touch the other.
-
-**NO LONGER TRUE as of 2026-12-15, do not delete the DB anymore:**
-`start_sit` holds weekly snapshots of running PF/Max PF totals that
-Sleeper doesn't keep, so it can't be regenerated. Render's
-`/var/data/dynasty.db` is the master copy. Schema changes are now
-migrations (copy rows into the new table shape), never a wipe. Back up
-first. The multi-season + ownership plan (Obsidian, logged 2026-12-15)
-replaces this checklist for the 2027 rollover. Original reasoning,
-kept for history:
-
-**Why:** the database is fully regenerable from the Sleeper API — nothing
-in it is hand-entered. Its tables (other than `page_visits`) are keyed by
-`roster_id`, which Sleeper only guarantees is unique *within one league*,
-not globally. Test league and real league data happening to share
-`roster_id` numbers means old test rows would mostly get silently
-overwritten by `INSERT OR REPLACE` when pointed at the real league, but
-if the team counts ever differ, leftover test-league rows could stick
-around unnoticed — and since `database.py` never turns on SQLite's
-`PRAGMA foreign_keys`, that wouldn't even error, just silently display
-wrong data joined against the wrong team. Deleting the file and
-rebuilding removes that risk entirely rather than relying on it working
-out.
-
-Deleting the whole file also wipes `page_visits` (traffic history),
-even though that table has nothing to do with `roster_id` or league
-data — decided 2026-08-23 that's an acceptable, low-stakes trade-off for
-the simplicity of one clean wipe-and-rebuild step, rather than writing a
-more surgical "delete these tables, keep that one" script.
-
-```bash
-# Locally:
-rm dynasty.db          # or delete it manually in the file explorer
-python database.py     # rebuilds all tables fresh, from LEAGUE_ID's data
-
-# On Render, via the service's Shell tab:
-rm /var/data/dynasty.db
-python database.py
-```
 
 ---
 
