@@ -111,16 +111,68 @@ def create_tables():
 
     # season is just a column here, not part of the key: Sleeper's
     # transaction_id is already unique across seasons.
+    # Keyed on player_id, NOT the player's name: Sleeper sometimes renames
+    # players ("AJ Dillon" -> "A.J. Dillon"), and a name in the key turned
+    # each rename into a second row for the same claim (double-counted
+    # FAAB, fixed by migrations/002). player stays as a display column.
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS faab_transactions (
             season INTEGER NOT NULL,
             transaction_id TEXT,
+            player_id TEXT NOT NULL,
             player TEXT,
             roster_id INTEGER,
             week INTEGER,
             amount_spent INTEGER,
-            PRIMARY KEY (transaction_id, player),
+            PRIMARY KEY (transaction_id, player_id),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
+        )
+    """)
+
+    # ---- Ownership history ----
+    # roster_id is the franchise (the slot never changes), user_id is the
+    # person running it. Sleeper only ever knows the CURRENT owner, so
+    # who-ran-what-when has to be recorded here as changes happen.
+
+    # One row per person who has ever managed a team.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS owners (
+            user_id TEXT PRIMARY KEY,
+            display_name TEXT
+        )
+    """)
+
+    # Type 2 slowly changing dimension: one row per stretch of time a
+    # person ran a franchise. Keys are season * 100 + week (202614 =
+    # 2026 week 14), so "who ran roster 3 in 2026 week 9?" is a plain
+    # BETWEEN instead of comparing two columns at once. end_key NULL =
+    # still the owner today. Rows are written by insert_teams().
+    #
+    # Example lookup, every weekly score credited to the person who
+    # actually managed it:
+    #   JOIN team_owners o ON o.roster_id = ws.roster_id
+    #    AND ws.season * 100 + ws.week BETWEEN o.start_key AND COALESCE(o.end_key, 999999)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS team_owners (
+            roster_id INTEGER,
+            user_id TEXT,
+            start_key INTEGER,
+            end_key INTEGER,
+            PRIMARY KEY (roster_id, start_key)
+        )
+    """)
+
+    # What each franchise was called, and by whom, each season. Team names
+    # live on the person in Sleeper, so a new owner brings a new name and
+    # the old one would otherwise be lost. INSERT OR REPLACE every refresh,
+    # so the last refresh of a season leaves that season's final name.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS team_seasons (
+            season INTEGER,
+            roster_id INTEGER,
+            user_id TEXT,
+            team_name TEXT,
+            PRIMARY KEY (season, roster_id)
         )
     """)
 
@@ -247,13 +299,80 @@ def insert_league(league_id):
             connection.close()
 
 
+def get_handover_keys(league_id, league_info):
+    """If an owner changed hands right now, return (old owner's last key,
+    new owner's first key), as season * 100 + week.
+
+    Decided 2026-12-15: a week that's already in progress counts for the
+    OLD manager; the new one starts at the next unplayed week. "In
+    progress" = any team has scored points in the current week yet (a
+    lineup that's partly locked was set by the old manager). Before
+    kickoff, the new manager gets the current week.
+    """
+    season = get_season(league_info)
+    week = get_effective_current_week(league_info)
+    started = week >= 1 and any(m.get("points") for m in get_league_matchups(league_id, week))
+    first_new_key = season * 100 + (week + 1 if started else week)
+    return first_new_key - 1, first_new_key
+
+
+def record_ownership(cursor, roster_id, owner_id, season, handover_keys):
+    """Keep team_owners (the type 2 history) in step with Sleeper's
+    current owner for one roster. Like a MERGE that closes the old
+    version of a row and opens a new one instead of updating in place.
+
+    - Same owner as the open row: nothing to do.
+    - Different owner: close the open row, open a new one.
+    - No owner (orphaned team): close the open row, open nothing. That
+      leaves a gap until someone takes the team over.
+    - Roster has no history at all (brand-new database): start at week 1
+      of this season, the same assumption as "they've owned it all year".
+    """
+    last_old_key, first_new_key = handover_keys
+
+    open_row = cursor.execute(
+        "SELECT user_id FROM team_owners WHERE roster_id = ? AND end_key IS NULL",
+        (roster_id,),
+    ).fetchone()
+
+    if open_row and open_row[0] == owner_id:
+        return
+
+    if open_row:
+        cursor.execute(
+            "UPDATE team_owners SET end_key = ? WHERE roster_id = ? AND end_key IS NULL",
+            (last_old_key, roster_id),
+        )
+
+    if owner_id is None:
+        return
+
+    has_history = cursor.execute(
+        "SELECT 1 FROM team_owners WHERE roster_id = ? LIMIT 1", (roster_id,)
+    ).fetchone()
+    start_key = first_new_key if has_history else season * 100 + 1
+
+    # OR REPLACE covers two handovers before a week kicks off (A -> B -> C
+    # on the same Tuesday): C's row lands on B's start_key and replaces it,
+    # which is right, since B never managed a single game.
+    cursor.execute(
+        "INSERT OR REPLACE INTO team_owners (roster_id, user_id, start_key, end_key) VALUES (?, ?, ?, NULL)",
+        (roster_id, owner_id, start_key),
+    )
+
+
 def insert_teams(league_id):
-    """Pull team + owner info from Sleeper and write it into the teams table.
+    """Pull team + owner info from Sleeper and write it into teams,
+    owners, team_seasons, and (when an owner changes) team_owners.
 
     Uses INSERT OR REPLACE so this is safe to re-run any time (e.g. once a
     week) -- each roster_id just gets overwritten with fresh data instead
     of erroring because the row already exists. Same idea as a SQL
     MERGE/upsert.
+
+    An orphaned team (owner_id None, between managers) used to crash this
+    with a KeyError. Now its ownership row is closed and its teams /
+    team_seasons rows keep the last owner's values until a new one arrives.
 
     Wrapped in try/except so a Sleeper API hiccup logs an error and skips
     this refresh instead of crashing whatever called this (a scheduled
@@ -265,6 +384,9 @@ def insert_teams(league_id):
     try:
         users = get_league_users(league_id)
         rosters = get_league_rosters(league_id)
+        league_info = get_league_info(league_id)
+        season = get_season(league_info)
+        handover_keys = get_handover_keys(league_id, league_info)
 
         # Same "chase the id through a lookup table" pattern as sleeper.py's
         # get_team_names_by_roster(), except we need TWO things off each user
@@ -281,9 +403,20 @@ def insert_teams(league_id):
         connection = get_connection()
         cursor = connection.cursor()
 
+        for user in users:
+            cursor.execute(
+                "INSERT OR REPLACE INTO owners (user_id, display_name) VALUES (?, ?)",
+                (user["user_id"], user["display_name"]),
+            )
+
         for roster in rosters:
             roster_id = roster["roster_id"]
             owner_id = roster["owner_id"]
+
+            record_ownership(cursor, roster_id, owner_id, season, handover_keys)
+
+            if owner_id is None:
+                continue  # orphaned: keep the last owner's name/team rows as-is
 
             cursor.execute(
                 """
@@ -291,6 +424,14 @@ def insert_teams(league_id):
                 VALUES (?, ?, ?)
                 """,
                 (roster_id, team_name_by_owner[owner_id], owner_name_by_owner[owner_id]),
+            )
+
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO team_seasons (season, roster_id, user_id, team_name)
+                VALUES (?, ?, ?, ?)
+                """,
+                (season, roster_id, owner_id, team_name_by_owner[owner_id]),
             )
 
         connection.commit()
@@ -450,11 +591,13 @@ def insert_faab_transactions(league_id):
     rosters are a different shape entirely (budget swapped between teams,
     not spent on a player) and aren't tracked in this table.
 
-    Uses INSERT OR REPLACE keyed on (transaction_id, player) -- same
+    Uses INSERT OR REPLACE keyed on (transaction_id, player_id) -- same
     "safe to re-run" pattern as every other insert function here, just
-    keyed on Sleeper's own transaction_id instead of something we derive,
-    since a plain autoincrement id would've made every re-run duplicate
-    the whole season's rows instead of overwriting them.
+    keyed on Sleeper's own ids instead of something we derive, since a
+    plain autoincrement id would've made every re-run duplicate the whole
+    season's rows instead of overwriting them. (It used to be keyed on
+    the player's NAME, which duplicated a claim whenever Sleeper renamed
+    a player. A rename now just updates the player column.)
 
     Wrapped in try/except like insert_weekly_scores -- rolls back rather
     than committing a partial season if any week's transactions (or the
@@ -486,10 +629,10 @@ def insert_faab_transactions(league_id):
                     cursor.execute(
                         """
                         INSERT OR REPLACE INTO faab_transactions
-                            (season, transaction_id, player, roster_id, week, amount_spent)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                            (season, transaction_id, player_id, player, roster_id, week, amount_spent)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (season, transaction["transaction_id"], player_name, roster_id, week, amount_spent),
+                        (season, transaction["transaction_id"], player_id, player_name, roster_id, week, amount_spent),
                     )
 
         connection.commit()
@@ -575,15 +718,40 @@ def insert_draft_order(league_id):
     on season + roster_id (draft_picks.original_roster_id = draft_order.roster_id).
     get_draft_order() hands back projected as a Python True/False, and
     int() turns that into the 1/0 SQLite actually stores.
+
+    Season rollover: the 2027 draft is ordered by 2026 results. Once
+    LEAGUE_ID points at the 2027 league (renewed, but its 2027 rookie
+    draft not done yet), the target draft is 2027 = the current league's
+    own season, so the order has to come from the PREVIOUS league. Without
+    this, the first 2027 refresh would rebuild the order from 0-0 standings
+    and overwrite the real one.
+
+    Once every slot is final (projected = 0 for all 12), the order is
+    left alone, so nothing later can overwrite a locked-in draft order.
     """
 
     connection = None
     try:
         target_season = get_target_draft_season(league_id)
-        draft_order = get_draft_order(league_id)
 
         connection = get_connection()
         cursor = connection.cursor()
+
+        locked = cursor.execute(
+            "SELECT COUNT(*) = 12 AND MAX(projected) = 0 FROM draft_order WHERE season = ?",
+            (target_season,),
+        ).fetchone()[0]
+        if locked:
+            return
+
+        league_info = get_league_info(league_id)
+        order_league_id = league_id
+        if get_season(league_info) == target_season:
+            order_league_id = league_info.get("previous_league_id")
+            if order_league_id is None:
+                return  # league's first season: no prior results to order by
+
+        draft_order = get_draft_order(order_league_id)
 
         for roster_id, slot, projected in draft_order:
             cursor.execute(

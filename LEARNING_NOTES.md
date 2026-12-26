@@ -2681,3 +2681,94 @@ the other ~448 points. Still 8-6 with Achane at his bad 2026 rate. Monte
 Carlo: 9-5 most likely (46%), never under 8 wins. Weak spots in that
 lineup: the 2nd RB until Jonah Coleman showed up in Week 8, and Chris
 Bell (8 starts, 4.8 avg). Irony: 8-6 means no 1.01.
+
+## Session 2026-12-26: Backups, multi-season schema, ownership history, FAAB fix
+
+### What we built
+
+The whole 2027 plan, done and live. Claude wrote most of the code this
+time (I asked it to), I ran the Render side.
+
+- Backed up both DBs (`backups/`, gitignored). Render's copy is the
+  master: 192 `start_sit` rows vs 72 locally.
+- `migrations/001_add_season.py`: `season` added to the key of
+  `weekly_scores`, `start_sit`, `standings`, `survivor_status`, plus a
+  `leagues` table and `league_status.current_season`. Every `app.py`
+  query now filters on the current season. Ran it on Render, counts matched.
+- Ownership history: `owners`, `team_owners`, `team_seasons`, filled by
+  `insert_teams()` on every refresh.
+- `migrations/002_faab_player_id.py`: FAAB keyed on `player_id` instead
+  of the player's name (see Mistakes).
+- Season Rollover Runbook in `CLAUDE.md`. Also fixed a bug the
+  rollover would've hit: the 2027 draft order would have been rebuilt
+  from the 2027 league's 0-0 standings.
+
+### New concepts learned
+
+- ✅ **`VACUUM INTO 'file.db'`** = `BACKUP DATABASE ... TO DISK`. Clean
+  copy even while the app is writing. Errors if the file already exists.
+- ✅ **SSH keys.** A pair: private key stays on my PC
+  (`~/.ssh/id_ed25519`), public key goes into Render. Then
+  `scp -s <address>:/var/data/file.db backups/` downloads a file.
+- ✅ **SQLite can't change a primary key.** No "drop the PK constraint".
+  The pattern: CREATE `x_new` -> `INSERT INTO x_new SELECT 2026, ... FROM x`
+  -> DROP `x` -> RENAME `x_new` to `x`. All inside one BEGIN/COMMIT.
+- ✅ **Idempotent migration** = safe to run twice. Every step checks
+  first (`PRAGMA table_info` = `INFORMATION_SCHEMA.COLUMNS`). Mattered
+  because Render starts the new code before I can run the script.
+- ✅ **LEFT JOIN + filter: put it in ON, not WHERE.** In WHERE, the NULL
+  rows (teams with $0 FAAB) get filtered out and it's an inner join again.
+- ✅ **No tiebreaker = no guaranteed order.** `ORDER BY wins DESC` with
+  ties came back in a different order after the key changed. Added
+  `, team_name COLLATE NOCASE`.
+- ✅ **Type 2 slowly changing dimension** for owners: one row per
+  stretch someone ran a team, `end_key` NULL = current. Keys are
+  `season * 100 + week` so a lookup is one BETWEEN.
+- ✅ **Never key on something that can change.** Names change, ids don't.
+
+### Mistakes & fixes
+
+- Typed `! ssh-keygen` into Render's Shell. `!` only means "run this"
+  in the Claude Code prompt, so the key got made on Render's server (well,
+  tried to). Keys get made on MY computer.
+- Pasted two commands at once into an interactive prompt: the second
+  command became the answer to "Enter file in which to save the key".
+  One command at a time when something asks questions.
+- Windows' `ssh-keygen` won't create a missing `.ssh` folder.
+- **The FAAB bug:** key was `(transaction_id, player NAME)`. Sleeper
+  renamed "Efton Chism" to "Efton Chism III", the next refresh saw a
+  new key for the same claim and added a 2nd row. Roster 1 showed $211
+  spent instead of $200. Re-buying a dropped player was never the problem,
+  that's a new transaction_id, correctly a new row.
+- Render SSH said "is unavailable" on the first try, worked 20s later.
+
+### Questions / still confused about ❓
+
+- ❓ Does a renewed league carry over traded future picks? Check the
+  Draft Picks board against Sleeper after switching LEAGUE_ID.
+- ❓ Do old league ids keep returning data after the renewal?
+- ❓ Roster 9 has a co-owner. Only `owner_id` is tracked as "the manager".
+
+### Code snippets worth remembering
+
+```sql
+-- the "rebuild a table" migration pattern (SQLite can't ALTER a PK)
+CREATE TABLE weekly_scores_new (season INTEGER NOT NULL, roster_id INTEGER,
+    week INTEGER, points REAL, PRIMARY KEY (season, roster_id, week));
+INSERT INTO weekly_scores_new (season, roster_id, week, points)
+    SELECT 2026, roster_id, week, points FROM weekly_scores;   -- constant in the SELECT
+DROP TABLE weekly_scores;
+ALTER TABLE weekly_scores_new RENAME TO weekly_scores;
+
+-- who managed roster 3 in 2026 week 9? (type 2 lookup)
+SELECT user_id FROM team_owners
+WHERE roster_id = 3
+  AND 2026 * 100 + 9 BETWEEN start_key AND COALESCE(end_key, 999999);  -- NULL end = still owner
+```
+
+```python
+conn = sqlite3.connect(path, isolation_level=None)  # I control transactions, not Python
+cur.execute("BEGIN")       # BEGIN TRAN
+# ... every statement ...
+cur.execute("COMMIT")      # or ROLLBACK in the except block
+```

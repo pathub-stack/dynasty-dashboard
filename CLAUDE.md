@@ -92,6 +92,7 @@ At the end of every coding session, update `LEARNING_NOTES.md` with a new entry.
 | `app.py` | Flask web app |
 | `templates/index.html` | HTML for the dashboard |
 | `analysis/draft_odds.py` | Side project (2026-11-19), not used by the site: Monte Carlo sim of the rest of the regular season and rookie draft slot odds, with a `--trade` scenario. Own `analysis/requirements.txt` (numpy, pandas) |
+| `migrations/` | Numbered one-time schema migration scripts (`python migrations/NNN_name.py <db path>`). Test on a copy of a Render backup first. Backups live in gitignored `backups/` |
 | `requirements.txt` | Package list. Add new packages by hand, don't overwrite with `pip freeze` (gunicorn is only installed on Render, so freeze would drop it and break deploys) |
 
 ---
@@ -137,11 +138,17 @@ A SQLite database (`dynasty.db`) stores data pulled from the Sleeper API. All da
 - `teams` — roster_id, team_name, owner_name
 - `weekly_scores` — roster_id, week, points
 - `survivor_status` — roster_id, week_eliminated (NULL = still alive)
-- `faab_transactions` — transaction_id, player, roster_id, week, amount_spent
-  (keyed by transaction_id + player, not roster_id — a plain autoincrement id
-  would've made every re-run duplicate the whole season's rows, and
-  transaction_id is Sleeper's own globally-unique id for the claim, so it
-  doubles as the natural key)
+- `faab_transactions` — season, transaction_id, player_id, player, roster_id,
+  week, amount_spent (keyed by transaction_id + player_id — a plain
+  autoincrement id would've made every re-run duplicate the whole season's
+  rows, and transaction_id is Sleeper's own globally-unique id for the
+  claim. Was keyed on the player NAME until 2026-12-26, which duplicated
+  claims when Sleeper renamed a player)
+- `leagues` — season, league_id, previous_league_id
+- `owners` — user_id, display_name
+- `team_owners` — roster_id, user_id, start_key, end_key (ownership history)
+- `team_seasons` — season, roster_id, user_id, team_name
+- Every week-keyed table also has `season` in its key (since 2026-12-26)
 - `start_sit` — roster_id, week, pf, max_pf, percentage
 - `page_visits` — id (autoincrement), route, visited_at. Unlike every
   table above, this one genuinely wants a surrogate key: it's an
@@ -236,9 +243,88 @@ Stage 3 — Polished UI:
   Open: verify in Week 15 whether Sleeper adds playoff points/results into
   season PF / Max PF / record.
 
+- Multi-season schema ✅ 2026-12-26 (live on Render). `season` is now in
+  the key of `weekly_scores`, `start_sit` (season, roster_id, week),
+  `standings`, `survivor_status` (season, roster_id), and a plain column
+  on `faab_transactions`. New `leagues` table (season, league_id,
+  previous_league_id) and `league_status.current_season`. Every app.py
+  query filters on `get_current_season()`; the 1.13 comp pick uses draft
+  season - 1. Done by `migrations/001_add_season.py` (idempotent, one
+  transaction). Schema changes go in a new numbered file in
+  `migrations/` from now on.
+- Ownership history + FAAB fix ✅ 2026-12-26. `owners`, `team_owners`
+  (type 2 SCD, keys season*100+week, end_key NULL = current) and
+  `team_seasons` (season, roster_id, user_id, team_name), all written by
+  `insert_teams()` / `record_ownership()`. A week already kicked off
+  counts for the old owner. Orphaned teams (owner_id None) no longer
+  crash insert_teams. `migrations/002_faab_player_id.py` re-keys
+  `faab_transactions` on (transaction_id, player_id) and drops 3 claims
+  that were stored twice after Sleeper renamed the players.
+  `insert_draft_order()` orders a draft from the previous league once
+  the league renews. See the Season Rollover Runbook below. The 2027
+  plan in Obsidian is complete.
+
 Power rankings (weekly subjective 1-12 rank + week-over-week change
 indicator) considered and intentionally deferred to "someday," not v1 —
 full scoping notes in Obsidian's `Dynasty Dashboard Feature.md`.
+
+---
+
+## Season Rollover Runbook (2026 -> 2027, and every year after)
+
+Sleeper renews the league after the championship as a NEW league with a
+new `league_id` (its `previous_league_id` points back at the old one).
+The dashboard keeps every season in the same tables, keyed by `season`,
+so rolling over is just pointing `LEAGUE_ID` at the new league. **Never
+delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
+
+**Before switching:**
+1. Wait until the old season is fully over (championship played, league
+   status `complete`) and at least one refresh has run after that, so
+   `standings`, `start_sit`, `team_seasons` and `draft_order` hold final
+   values for the old season.
+2. Back up Render's DB (Render Shell):
+   `python -c "import sqlite3; c = sqlite3.connect('/var/data/dynasty.db'); c.execute(\"VACUUM INTO '/var/data/dynasty-backup-pre2027.db'\"); c.close(); print('ok')"`
+   then download it (PowerShell, from the project folder):
+   `scp -s srv-da5gm5bncjis738sdsr0@ssh.virginia.render.com:/var/data/dynasty-backup-pre2027.db backups/`
+   (if the first connect says "is unavailable", retry after ~20 seconds)
+
+**Switch:**
+3. Find the new league_id: the number in the Sleeper league URL, or
+   check `https://api.sleeper.app/v1/league/<new id>` returns
+   `"previous_league_id": "<old LEAGUE_ID>"` and `"season": "2027"`.
+4. In `sleeper.py`, set `LEAGUE_ID` to the new id (the old one stays
+   recorded in the `leagues` table). `analysis/draft_odds.py` follows
+   automatically, it imports `LEAGUE_ID`.
+5. Commit and push. Render redeploys and its startup refresh runs
+   against the new league.
+
+**Check (Render Shell, `python -c "..."` or locally on a downloaded copy):**
+6. `SELECT * FROM leagues` -> 2 rows, the 2027 one with
+   `previous_league_id` = the 2026 id.
+7. `SELECT * FROM league_status` -> `current_season` = 2027.
+8. `SELECT season, COUNT(*) FROM start_sit GROUP BY season` -> 2026
+   still has its 192 rows. Same idea for `weekly_scores`.
+9. Live site: home page shows the empty pre-season state (2026 data is
+   still in the DB, just filtered out). Draft Picks still shows the
+   2027 board in the right order, and 1.13 comes from 2026 start/sit %.
+
+**What handles itself (no action needed):**
+- Draft order: while the 2027 rookie draft isn't done, `insert_draft_order()`
+  orders it from the PREVIOUS league's results, and never touches an
+  order once every slot is final.
+- Owner changes: `insert_teams()` closes/opens `team_owners` rows on
+  every refresh. An offseason change credits all of 2026 to the old
+  owner and 2027 onward to the new one.
+- ❓ Unverified until it happens: that the new league carries over
+  traded future picks (`/traded_picks`), and whether old league ids keep
+  returning data. Check the Draft Picks board against Sleeper's after the
+  switch.
+
+**Schema changes** from now on: a new numbered script in `migrations/`
+(copy `001`'s pattern: one transaction, row-count check, idempotent).
+Test it on a copy of a Render backup, push the code, then run it in the
+Render Shell right after the deploy goes live.
 
 ---
 
