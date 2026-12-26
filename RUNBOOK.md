@@ -1,0 +1,98 @@
+# Season Rollover Runbook (2026 -> 2027, and every year after)
+
+**When:** after the championship week is final and the commissioner
+has renewed the league in Sleeper. Switch soon after that, and
+before the rookie draft.
+
+Sleeper renews the league after the championship as a NEW league with a
+new `league_id` (its `previous_league_id` points back at the old one).
+The dashboard keeps every season in the same tables, keyed by `season`,
+so rolling over is just pointing `LEAGUE_ID` at the new league. **Never
+delete `dynasty.db`** (`start_sit` can't be rebuilt from Sleeper).
+
+**The league MUST be renewed, not recreated.** The commissioner uses
+Sleeper's "Renew League" once the season is over. A brand-new league
+has no `previous_league_id`, so the dashboard can't find last season's
+results: the upcoming draft order would never be built, and pick trades
+wouldn't carry over.
+
+**Switch soon after the renewal**, not just "before the rookie draft".
+From the renewal on, pick trades happen in the new league, and the
+Draft Picks board can't see them until `LEAGUE_ID` points there.
+
+**Before switching:**
+1. Wait until the commissioner has renewed the league, and the old
+   season is fully over (championship week final, old league status
+   `complete`), and at least one hourly refresh has run after that, so
+   `standings`, `start_sit`, `team_seasons` and `draft_order` hold final
+   values for the old season.
+2. Back up Render's DB (Render Shell):
+   `python -c "import sqlite3; c = sqlite3.connect('/var/data/dynasty.db'); c.execute(\"VACUUM INTO '/var/data/dynasty-backup-pre2027.db'\"); c.close(); print('ok')"`
+   then download it (PowerShell, from the project folder):
+   `scp -s srv-da5gm5bncjis738sdsr0@ssh.virginia.render.com:/var/data/dynasty-backup-pre2027.db backups/`
+   (if the first connect says "is unavailable", retry after ~20 seconds)
+
+**Switch:**
+3. Find the new league_id (the number in the Sleeper league URL) and
+   open `https://api.sleeper.app/v1/league/<new id>` in a browser. It
+   must show `"season": "2027"` and `"previous_league_id":` the old
+   `LEAGUE_ID`. **If previous_league_id is null, STOP**: the league was
+   recreated instead of renewed (see above). Sort that out in Sleeper
+   before switching.
+4. In `sleeper.py`, set `LEAGUE_ID` to the new id (the old one stays
+   recorded in the `leagues` table). `analysis/draft_odds.py` follows
+   automatically, it imports `LEAGUE_ID`.
+5. Commit and push. Render redeploys and its startup refresh runs
+   against the new league.
+
+**Check:**
+6. Once the deploy is live, in the Render Shell:
+   `python scripts/rollover_check.py /var/data/dynasty.db`
+   (read-only; works on a downloaded copy too). Expect:
+   - `leagues`: 2 rows, 2027's `previous_league_id` = the 2026 id.
+   - `league_status`: `current_season` = 2027.
+   - Row counts per season: 2026 unchanged (`start_sit` 192,
+     `weekly_scores` 192, `faab_transactions` 92 as of 2026-12-26).
+   - Traded future picks: "every old trade carried over". If it lists
+     MISSING picks, check them against Sleeper's draft board before the
+     rookie draft (the dashboard shows whatever the new league says).
+7. Live site: home page shows the 2027 pre-season state (0-0 standings,
+   everyone alive in survivor; 2026 data is still in the DB, just
+   filtered out). Draft Picks still shows the 2027 board in the same
+   order as before the switch, and 1.13 comes from 2026 start/sit %.
+8. Optional, for local testing: copy the downloaded backup over your
+   local `dynasty.db` (`copy backups\dynasty-backup-pre2027.db dynasty.db`),
+   then run `python database.py` so it refreshes from the new league.
+
+**If something looks wrong:**
+- To undo the switch: `git revert` the `LEAGUE_ID` commit and push. The
+  dashboard goes back to showing 2026. Any 2027 rows already written are
+  harmless (they're in their own season) and get reused after the next
+  switch.
+- Only if 2026 data itself was damaged, restore the backup (Render
+  Shell). SQLite's backup API copies it safely even while the app is
+  running, like `RESTORE DATABASE` (copying the file over a live one
+  could corrupt it):
+  `python -c "import sqlite3; s = sqlite3.connect('/var/data/dynasty-backup-pre2027.db'); d = sqlite3.connect('/var/data/dynasty.db'); s.backup(d); d.close(); s.close(); print('restored')"`
+  Then revert `LEAGUE_ID` too, or the next hourly refresh will write
+  2027 rows again.
+
+**What handles itself (no action needed):**
+- Draft order: while the 2027 rookie draft isn't done, `insert_draft_order()`
+  orders it from the PREVIOUS league's results, and never touches an
+  order once every slot is final.
+- Board rollover: once the 2027 rookie draft is `complete` in Sleeper,
+  the board switches to 2028 picks (traded picks included). Until Week 1
+  of 2027 is final, it shows "Order TBD" (no `draft_order` rows,
+  alphabetical columns), then a projected order from 2027 standings.
+- Owner changes: `insert_teams()` closes/opens `team_owners` rows on
+  every refresh. An offseason change credits all of 2026 to the old
+  owner and 2027 onward to the new one.
+- ❓ Unverified until it happens: whether old league ids keep returning
+  data. Nothing reads the old league after the switch except the draft
+  order (only until it's final) and `rollover_check.py`.
+
+**Schema changes** from now on: a new numbered script in `migrations/`
+(copy `001`'s pattern: one transaction, row-count check, idempotent).
+Test it on a copy of a Render backup, push the code, then run it in the
+Render Shell right after the deploy goes live.
