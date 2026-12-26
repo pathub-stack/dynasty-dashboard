@@ -15,6 +15,7 @@ from sleeper import (
     get_league_matchups,
     get_league_transactions,
     get_player_names,
+    get_winners_bracket,
     LEAGUE_ID,
 )
 from calculations import (
@@ -88,14 +89,34 @@ def create_tables():
     # NOTE: IF NOT EXISTS never changes a table that's already there, so
     # these shapes only apply to a brand-new database. An existing one
     # gets them from migrations/001_add_season.py.
+    # matchup_id = Sleeper's game number within a week: the two rows with
+    # the same (season, week, matchup_id) played each other. That's what
+    # makes head-to-head records, blowouts and streaks possible (a
+    # self-join on those three columns). NULL when a team had no game
+    # that week (playoff byes, teams outside the bracket). Last column
+    # because migrations/003 added it with ADD COLUMN, which appends.
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS weekly_scores (
             season INTEGER NOT NULL,
             roster_id INTEGER,
             week INTEGER,
             points REAL,
+            matchup_id INTEGER,
             PRIMARY KEY (season, roster_id, week),
             FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
+        )
+    """)
+
+    # One row per finished season: who won the championship game, who lost
+    # it, who won the 3rd place game. Roster ids (franchises); join
+    # team_owners / team_seasons for the person and that year's team name.
+    # Filled by insert_season_results() once the title game is final.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS season_results (
+            season INTEGER PRIMARY KEY,
+            champion_roster_id INTEGER,
+            runner_up_roster_id INTEGER,
+            third_place_roster_id INTEGER
         )
     """)
 
@@ -473,10 +494,10 @@ def insert_weekly_scores(league_id):
             for matchup in matchups:
                 cursor.execute(
                     """
-                    INSERT OR REPLACE INTO weekly_scores (season, roster_id, week, points)
-                    VALUES (?, ?, ?, ?)
+                    INSERT OR REPLACE INTO weekly_scores (season, roster_id, week, points, matchup_id)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
-                    (season, matchup["roster_id"], week, matchup["points"]),
+                    (season, matchup["roster_id"], week, matchup["points"], matchup.get("matchup_id")),
                 )
 
         connection.commit()
@@ -782,6 +803,65 @@ def insert_draft_order(league_id):
         if connection:
             connection.close()
 
+def insert_season_results(league_id):
+    """Record the champion, runner-up and 3rd place once they're decided.
+
+    Reads Sleeper's winners bracket: the game with p == 1 is the title
+    game, p == 3 the 3rd place game, and w / l are filled in once a game
+    is final. Nothing is written until the title game has a winner.
+
+    Also checks the PREVIOUS league (previous_league_id) if its season has
+    no row yet. That covers the rollover: if LEAGUE_ID gets switched to the
+    renewed league before a refresh caught last season's final, the old
+    champion still gets recorded.
+
+    Wrapped in try/except like insert_teams.
+    """
+    connection = None
+    try:
+        league_info = get_league_info(league_id)
+        to_check = [(get_season(league_info), league_id)]
+        previous_id = league_info.get("previous_league_id")
+        if previous_id:
+            to_check.append((get_season(get_league_info(previous_id)), previous_id))
+
+        connection = get_connection()
+        cursor = connection.cursor()
+
+        for season, lid in to_check:
+            done = cursor.execute(
+                "SELECT 1 FROM season_results WHERE season = ?", (season,)
+            ).fetchone()
+            if done:
+                continue  # a final result never changes, so stop re-fetching it
+
+            bracket = get_winners_bracket(lid) or []
+            # next(..., {}) = the first game matching, or an empty dict if
+            # none does. Like SELECT TOP 1 ... WHERE p = 1, with a default.
+            final = next((g for g in bracket if g.get("p") == 1), {})
+            third = next((g for g in bracket if g.get("p") == 3), {})
+            if not final.get("w"):
+                continue  # title game not played yet
+
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO season_results
+                    (season, champion_roster_id, runner_up_roster_id, third_place_roster_id)
+                VALUES (?, ?, ?, ?)
+                """,
+                (season, final["w"], final["l"], third.get("w")),
+            )
+
+        connection.commit()
+    except requests.exceptions.RequestException:
+        logging.error("insert_season_results: Sleeper API call failed, skipping this refresh")
+        if connection:
+            connection.rollback()
+    finally:
+        if connection:
+            connection.close()
+
+
 def insert_start_sit(league_id):
     """Snapshot each team's season-to-date PF / Max PF / start-sit % and
     write it into start_sit, tagged with the most recently played week.
@@ -847,6 +927,7 @@ def refresh_all_data(league_id=LEAGUE_ID):
     insert_standings(league_id)
     insert_draft_picks(league_id)
     insert_draft_order(league_id)
+    insert_season_results(league_id)
 
 
 if __name__ == "__main__":
@@ -972,6 +1053,17 @@ if __name__ == "__main__":
         JOIN teams ON teams.roster_id = draft_order.roster_id
         ORDER BY draft_order.season, draft_order.slot
     """)
+    for row in cursor.fetchall():
+        print(row)
+    connection.close()
+
+    insert_season_results(LEAGUE_ID)
+    print("Season results inserted")
+
+    # Sanity check: empty until a title game is final.
+    connection = get_connection()
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM season_results ORDER BY season")
     for row in cursor.fetchall():
         print(row)
     connection.close()

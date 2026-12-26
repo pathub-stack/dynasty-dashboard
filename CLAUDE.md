@@ -151,6 +151,11 @@ A SQLite database (`dynasty.db`) stores data pulled from the Sleeper API. All da
 - `owners` — user_id, display_name
 - `team_owners` — roster_id, user_id, start_key, end_key (ownership history)
 - `team_seasons` — season, roster_id, user_id, team_name
+- `season_results` — season, champion / runner_up / third_place roster_id
+  (filled once the title game is final)
+- `weekly_scores.matchup_id` — the two rows with the same (season, week,
+  matchup_id) played each other; NULL = no game (bye). Added 2026-12-26
+  by migrations/003 for head-to-head / blowouts / streaks.
 - Every week-keyed table also has `season` in its key (since 2026-12-26)
 - `start_sit` — roster_id, week, pf, max_pf, percentage
 - `page_visits` — id (autoincrement), route, visited_at. Unlike every
@@ -266,6 +271,11 @@ Stage 3 — Polished UI:
   `insert_draft_order()` orders a draft from the previous league once
   the league renews. See `RUNBOOK.md`. The 2027
   plan in Obsidian is complete.
+- History groundwork ✅ 2026-12-26: `weekly_scores.matchup_id`
+  (migrations/003, backfilled 2026 from Sleeper) and `season_results`
+  (`insert_season_results()`, also checks the previous league so a
+  champion isn't missed at rollover). No page uses them yet: the
+  `/history` page is being planned.
 
 Power rankings (weekly subjective 1-12 rank + week-over-week change
 indicator) considered and intentionally deferred to "someday," not v1 —

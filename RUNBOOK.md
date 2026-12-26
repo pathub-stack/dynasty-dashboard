@@ -24,13 +24,20 @@ Draft Picks board can't see them until `LEAGUE_ID` points there.
 1. Wait until the commissioner has renewed the league, and the old
    season is fully over (championship week final, old league status
    `complete`), and at least one hourly refresh has run after that, so
-   `standings`, `start_sit`, `team_seasons` and `draft_order` hold final
-   values for the old season.
+   `standings`, `start_sit`, `team_seasons`, `draft_order` and
+   `season_results` hold final values for the old season.
 2. Back up Render's DB (Render Shell):
    `python -c "import sqlite3; c = sqlite3.connect('/var/data/dynasty.db'); c.execute(\"VACUUM INTO '/var/data/dynasty-backup-pre2027.db'\"); c.close(); print('ok')"`
    then download it (PowerShell, from the project folder):
    `scp -s srv-da5gm5bncjis738sdsr0@ssh.virginia.render.com:/var/data/dynasty-backup-pre2027.db backups/`
    (if the first connect says "is unavailable", retry after ~20 seconds)
+   Then run the check script on the backup and keep the output, as the
+   "before" numbers to compare against in step 6:
+   `python scripts/rollover_check.py backups/dynasty-backup-pre2027.db`
+   It must already show the 2026 champion in `season_results`. If it
+   doesn't, the title game isn't final yet or no refresh has run since:
+   wait. (If you switch anyway, the next refresh still finds the 2026
+   champion through `previous_league_id`.)
 
 **Switch:**
 3. Find the new league_id (the number in the Sleeper league URL) and
@@ -51,8 +58,10 @@ Draft Picks board can't see them until `LEAGUE_ID` points there.
    (read-only; works on a downloaded copy too). Expect:
    - `leagues`: 2 rows, 2027's `previous_league_id` = the 2026 id.
    - `league_status`: `current_season` = 2027.
-   - Row counts per season: 2026 unchanged (`start_sit` 192,
-     `weekly_scores` 192, `faab_transactions` 92 as of 2026-12-26).
+   - Every 2026 row count, game count and the 2026 `season_results` row
+     identical to the "before" output from step 2. (For scale: through
+     Week 16, 2026 had 192 rows in `weekly_scores` and `start_sit`, 94
+     games, 92 FAAB claims. Week 17 adds 12 rows to each.)
    - Traded future picks: "every old trade carried over". If it lists
      MISSING picks, check them against Sleeper's draft board before the
      rookie draft (the dashboard shows whatever the new league says).

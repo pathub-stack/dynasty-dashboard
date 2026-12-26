@@ -41,6 +41,10 @@ for table in ["weekly_scores", "start_sit", "standings", "survivor_status", "faa
          f"SELECT season, COUNT(*) FROM {table} GROUP BY season ORDER BY season")
 show("team_seasons rows per season (old season = final team names)",
      "SELECT season, COUNT(*) FROM team_seasons GROUP BY season ORDER BY season")
+show("season_results (the old season's champion / runner-up / 3rd place must be here)",
+     "SELECT * FROM season_results ORDER BY season")
+show("weekly_scores games per season (matchup_id filled = who played whom is known)",
+     "SELECT season, COUNT(DISTINCT week * 100 + matchup_id), SUM(matchup_id IS NULL) FROM weekly_scores GROUP BY season")
 show("draft_order per draft season (slots, how many still projected)",
      "SELECT season, COUNT(*), SUM(projected) FROM draft_order GROUP BY season ORDER BY season")
 show("ownership changes so far (rows with an end_key)",
