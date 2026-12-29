@@ -230,6 +230,26 @@ def create_tables():
         )
     """)
 
+    # The detail rows underneath weekly_scores: one row per player, per team,
+    # per week. Like order lines vs the order total -- a team's score is
+    # SUM(points) over its rows WHERE started = 1. player_id is TEXT because
+    # Sleeper sends ids as strings. started is 0/1 (see draft_order.projected
+    # below); 0 covers bench, taxi and IR, which Sleeper doesn't tell apart
+    # here. Keyed with roster_id so a traded player's history stays with the
+    # team that had them that week.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS roster_weeks (
+            season INTEGER NOT NULL,
+            week INTEGER NOT NULL,
+            roster_id INTEGER NOT NULL,
+            player_id TEXT NOT NULL,
+            started INTEGER NOT NULL,
+            points REAL,
+            PRIMARY KEY (season, week, roster_id, player_id),
+            FOREIGN KEY (roster_id) REFERENCES teams(roster_id)
+        )
+    """)
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS standings (
             season INTEGER NOT NULL,
@@ -465,8 +485,49 @@ def insert_teams(league_id):
             connection.close()
 
 
+def insert_roster_week(cursor, season, week, matchup):
+    """Write one team's full roster for one week into roster_weeks.
+
+    Takes the caller's cursor instead of opening its own connection, so
+    these rows commit (or roll back) together with the team's total in
+    weekly_scores. Called from insert_weekly_scores() because the matchups
+    it already downloads contain this detail: no extra API calls.
+
+    Deletes the team's rows for the week first, then inserts, because
+    INSERT OR REPLACE alone would leave behind a player who was dropped
+    mid-week. If Sleeper sends no players, it does nothing, so an empty
+    response can never wipe out history we already saved.
+    """
+    players = matchup.get("players") or []
+    if not players:
+        return
+
+    # An empty lineup spot comes through as "0", which never matches a
+    # real player_id, so it's ignored without any special handling.
+    starters = set(matchup.get("starters") or [])
+    player_points = matchup.get("players_points") or {}
+    roster_id = matchup["roster_id"]
+
+    cursor.execute(
+        "DELETE FROM roster_weeks WHERE season = ? AND week = ? AND roster_id = ?",
+        (season, week, roster_id),
+    )
+    # executemany = the same INSERT once per tuple in the list.
+    cursor.executemany(
+        """
+        INSERT OR REPLACE INTO roster_weeks (season, week, roster_id, player_id, started, points)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (season, week, roster_id, player_id, int(player_id in starters), player_points.get(player_id))
+            for player_id in players
+        ],
+    )
+
+
 def insert_weekly_scores(league_id):
-    """Pull every played week's matchup scores and write them into weekly_scores.
+    """Pull every played week's matchup scores and write them into
+    weekly_scores (team totals) and roster_weeks (the players behind them).
 
     Sleeper's matchups endpoint is per-week (get_league_matchups needs a
     week number), so unlike insert_teams this has to loop and make one API
@@ -499,6 +560,7 @@ def insert_weekly_scores(league_id):
                     """,
                     (season, matchup["roster_id"], week, matchup["points"], matchup.get("matchup_id")),
                 )
+                insert_roster_week(cursor, season, week, matchup)
 
         connection.commit()
     except requests.exceptions.RequestException:

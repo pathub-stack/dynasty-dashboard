@@ -112,6 +112,13 @@ then drop the ❓.
    wait. (If you switch anyway, the next refresh still finds the 2026
    champion through `previous_league_id`.)
 
+   Also save a spare copy of the season's lineups (local, from the project
+   folder): `python scripts/backup_lineups.py`. Wait a few days after the
+   championship so stat corrections settle. It skips weeks it already has,
+   so for 2026 delete `backups/lineups-2026/week_16.json` first (it was
+   saved the day after that week ended). `roster_weeks` in the DB holds the
+   same data, this is only a second copy.
+
 **Switch:**
 3. Find the new league_id (the number in the Sleeper league URL) and
    open `https://api.sleeper.app/v1/league/<new id>` in a browser. It

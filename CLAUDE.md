@@ -95,6 +95,7 @@ At the end of every coding session, update `LEARNING_NOTES.md` with a new entry.
 | `RUNBOOK.md` | Season rollover steps, run once a year after the league renews |
 | `HOWTO.md` | Everyday jobs the developer does without Claude (health check, git loop, undo, backups, bylaws sync). Keep it in step when a workflow changes |
 | `scripts/rollover_check.py` | Read-only checks to run after a season rollover (`python scripts/rollover_check.py <db path>`), see `RUNBOOK.md` |
+| `scripts/backup_lineups.py` | Spare copy of every finished week's lineups, saved to `backups/lineups-<season>/`. Run once a year before the rollover, see `RUNBOOK.md` |
 | `migrations/` | Numbered one-time schema migration scripts (`python migrations/NNN_name.py <db path>`). Test on a copy of a Render backup first. Backups live in gitignored `backups/` |
 | `requirements.txt` | Package list. Add new packages by hand, don't overwrite with `pip freeze` (gunicorn is only installed on Render, so freeze would drop it and break deploys) |
 
@@ -157,6 +158,10 @@ A SQLite database (`dynasty.db`) stores data pulled from the Sleeper API. All da
 - `weekly_scores.matchup_id` — the two rows with the same (season, week,
   matchup_id) played each other; NULL = no game (bye). Added 2026-12-26
   by migrations/003 for head-to-head / blowouts / streaks.
+- `roster_weeks` — season, week, roster_id, player_id, started (0/1),
+  points. The player rows behind each `weekly_scores` total, written by
+  `insert_roster_week()` inside `insert_weekly_scores()` (same download, no
+  extra API calls). started = 0 covers bench, taxi and IR. Added 2026-12-29.
 - Every week-keyed table also has `season` in its key (since 2026-12-26)
 - `start_sit` — roster_id, week, pf, max_pf, percentage
 - `page_visits` — id (autoincrement), route, visited_at. Unlike every

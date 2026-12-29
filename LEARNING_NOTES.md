@@ -2819,3 +2819,37 @@ WHERE a.season = 2026;
 - ✅ `HOWTO.md`: the everyday jobs I can do without Claude (health check, git loop, undo with `git revert`, backups, bylaws sync).
 - Mistake: I'd been told failed refreshes log "refresh was skipped" -- the real text is "Sleeper API call failed, skipping this refresh", and code crashes show as a `Traceback`. Lesson: grep the code for the exact message before writing docs about it.
 - ❓ First draft day: does the hand-added comp pick player disappear from the draft pool when the draft resumes?
+
+---
+
+## Session 2026-12-29: nflverse research, points over replacement, and saving weekly lineups
+
+### What we built
+- Explored nflverse (free NFL stats, updated daily in season). Plan: private roster tools on my PC first, website ideas later.
+- `roster_weeks` table: every player on every team each week, whether they started, and their points. Fills itself on the hourly refresh. Claude wrote it.
+- `scripts/backup_lineups.py`: saves the same lineups to `backups/lineups-2026/` as a spare copy, once a year.
+
+### New concepts learned
+- **Detail rows vs totals.** `weekly_scores` is the order total, `roster_weeks` is the order lines. You can always SUM lines into a total, never the other way around.
+- **Points over replacement** = a player's points per game minus the average of the next six players after the league's starters. Tells me if a spot is a strength or a hole.
+- **Bridge table.** nflverse and Sleeper use different player ids, so a crosswalk table maps one to the other. LEFT JOIN it, or unmapped rookies silently disappear.
+- **Delete-then-insert vs INSERT OR REPLACE.** REPLACE only touches rows that still exist in the new data. A dropped player's old row would stay forever, so we delete the team's week first.
+- **A brand-new table doesn't need a migration.** `CREATE TABLE IF NOT EXISTS` runs on every startup. Migrations are for changing tables that already exist.
+
+### Mistakes & fixes
+- 5 saved scores didn't match my local `dynasty.db`. The files were right: my local copy was last refreshed before Week 14 was final. Lesson: check which side is stale before "fixing" anything.
+
+### Questions / still confused about ❓
+- ❓ Which lineup do FantasyCalc's trade values assume? If it isn't 3 flex, RBs may be slightly underpriced for our league.
+
+### Code snippets worth remembering
+```sql
+-- does each team's total equal the sum of its starters? (0 rows = all good)
+SELECT s.week, s.roster_id, s.points, SUM(r.points) AS starters
+FROM weekly_scores s
+JOIN roster_weeks r
+  ON r.season = s.season AND r.week = s.week AND r.roster_id = s.roster_id
+WHERE r.started = 1                                -- starters only
+GROUP BY s.season, s.week, s.roster_id, s.points   -- one row per team per week
+HAVING ABS(s.points - SUM(r.points)) > 0.05;       -- keep only mismatches
+```
