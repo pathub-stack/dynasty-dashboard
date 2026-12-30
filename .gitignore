@@ -32,3 +32,6 @@ Thumbs.db
 
 # analysis/draft_odds.py's saved API responses (refetched after 6 hours)
 analysis/cache/
+
+# Private team evaluation work (this repo is public, leaguemates can read it)
+analysis/private/

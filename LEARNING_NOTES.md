@@ -2853,3 +2853,29 @@ WHERE r.started = 1                                -- starters only
 GROUP BY s.season, s.week, s.roster_id, s.points   -- one row per team per week
 HAVING ABS(s.points - SUM(r.points)) > 0.05;       -- keep only mismatches
 ```
+
+---
+
+## Session 2026-12-29 (part 2): team evaluation mockup
+
+### What we built
+- A private mockup page that compares my best lineup to the rest of the league, spot by spot. Claude wrote it, I approved the layout. Real tool comes next.
+- `analysis/private/`: a gitignored folder for anything leaguemates shouldn't see, because this repo is public.
+
+### New concepts learned
+- **Template + data.** The page is an HTML file with a `__DATA__` placeholder, and a script swaps in fresh numbers. Like a report layout pointed at a new result set.
+- **JSON** is how the script hands data to the page: basically a result set saved as text.
+- **.gitignore only hides files git isn't tracking yet.** Add the folder BEFORE committing anything in it, since old commits stay readable.
+
+### Mistakes & fixes
+- A what-if player could be counted twice: once as himself, once as the improved version. Fix: remove the original row before adding the new one, like a DELETE before the INSERT.
+- "Ranked 4th" hid that 4th to 9th were nearly tied. Look at the gaps, not only the RANK().
+
+### Questions / still confused about ❓
+- ❓ Is four games enough to trust a points per game average?
+
+### Code snippets worth remembering
+```python
+html = open("template.html", encoding="utf-8").read()  # read the page layout as text
+html = html.replace("__DATA__", data_json)              # swap the placeholder for real data
+```
